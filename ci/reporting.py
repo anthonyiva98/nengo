@@ -1,4 +1,8 @@
-"""Local CI progress and persistent reports. Only the launcher imports this."""
+"""Record progress, timings and test results for local and hosted runs.
+
+The launcher owns the report. Target interpreters only need to run the
+installation checks and tests.
+"""
 
 from collections import Counter
 from contextlib import contextmanager
@@ -64,6 +68,7 @@ class Report:
         self.data.update(planned_steps=len(self.plan), planned_jobs=self.jobs)
 
     def save(self):
+        # Replace atomically so readers never see a partially written checkpoint.
         tmp = self.path / "summary.tmp"
         tmp.write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")
         tmp.replace(self.path / "summary.json")
@@ -76,6 +81,7 @@ class Report:
 
     @contextmanager
     def stage(self, name):
+        """Checkpoint a timed operation even if it fails or is interrupted."""
         event = dict(name=name, start=stamp(), status="running")
         record = self.current
         record["stages"].append(event)
@@ -123,6 +129,7 @@ class Report:
 
     @contextmanager
     def job(self, label, row, mode):
+        """Keep logs and stage results separate for each installation."""
         folder = self.path / label
         folder.mkdir()
         record = dict(
@@ -152,6 +159,7 @@ class Report:
             self.save()
 
     def junit(self):
+        """Extract test counts when pytest produced a readable XML report."""
         path = self.folder / "pytest.xml"
         if path.exists():
             try:
@@ -164,6 +172,7 @@ class Report:
                 self.note(f"Could not summarize pytest XML: {exc}")
 
     def finish(self, status):
+        """Write final status, elapsed time and cumulative stage timings."""
         self.data.update(
             end=stamp(), status=status, seconds=round(perf_counter() - self.start, 3)
         )

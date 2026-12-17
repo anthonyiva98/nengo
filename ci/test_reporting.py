@@ -81,6 +81,7 @@ class ReportTests(unittest.TestCase):
     def test_quick_progress(self):
         log = self.report
         log.set_plan([{"profile": "full"}] * 3, ["wheel", "source"])
+        # Snapshot, build and cleanup plus three pairs of 9 wheel and 8 source stages.
         self.assertEqual(len(log.plan), 54)
         self.assertEqual(log.plan[1, "test dependencies"], (8, " [job 1/6 | stage 6/9]"))
         self.assertEqual(log.plan[6, "pytest"], (52, " [job 6/6 | stage 7/8]"))

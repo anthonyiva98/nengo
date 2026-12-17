@@ -5,6 +5,27 @@ on PATH. The launcher needs Python 3.11 or later. On macOS and Linux replace
 `py -3.13` with `python3.13`. Preview requires only the launcher. Execution
 also needs pip, venv, package access and each target interpreter installed.
 
+## How a run works
+
+Start with `ci/run.py` (formerly `ci/local.py`). The launcher handles both
+developer commands and hosted jobs. Replace the script name in old reports
+when replaying them on this revision.
+
+1. `main()` reads the arguments. It asks `matrix.py` to resolve the requested
+   jobs from `matrix.toml` and filters them to the host OS. A dry run stops here.
+2. `execute()` snapshots tracked files and prepares a wheel if requested.
+   Local runs can build once for several jobs. The pilot builds in a separate
+   job and passes the wheel and its checksum to the runner.
+3. `validate()` creates a fresh environment for each target and installation
+   method. It runs `check_install.py` and `test_runtime.py` inside that
+   environment. Runtime stops here. Basic and Full install their extra
+   requirements, check the resulting environment and run pytest.
+4. `reporting.py` records each stage as it happens. The runner removes the
+   temporary environments and keeps the reports for diagnosis.
+
+The launcher runs `test_matrix.py` and `test_reporting.py` separately via
+unittest in the infrastructure job. These checks need no Nengo installation.
+
 ## Developer actions
 
 1. For an ordinary code change, run the focused checks below. Reproduce a
@@ -25,7 +46,10 @@ also needs pip, venv, package access and each target interpreter installed.
        git diff -- ci/matrix.toml ci/README.md
 
 4. For a change to package requirements, edit **.nengobones.yml**. Keep
-   ci_basic flat. Its YAML anchors feed the published extras. Use the existing
+   `ci_basic` flat. The template renders it as `[dependency-groups].basic`
+   in `pyproject.toml`. Edit the YAML list once and regenerate the TOML.
+   The launcher reads the generated list without installing NengoBones.
+   YAML anchors share requirements with the published extras. Use the existing
    NengoBones tooling environment to regenerate affected files and run
    `bones check --verbose`. Review .templates/pyproject.toml.template when
    changing the rendering. Commit inputs and generated outputs together.
@@ -38,8 +62,10 @@ also needs pip, venv, package access and each target interpreter installed.
 
 ## Compatibility targets
 
-These are research candidates. Known high is the recorded upper observation,
-not a maximum requirement. A dash means no tool pin for that row.
+Each Python row defines three NumPy targets. `min_numpy` selects the floor,
+`reference_numpy` selects the default, and `upper_probe_numpy` selects a fixed
+high version for investigation. The upper probe may expose a regression.
+It imposes no upper bound on installations. A dash means no tool pin for that row.
 Counts use reference pins, three platforms and paired source and wheel runs.
 The proposed TensorFlow check stays outside these counts until verified.
 The two setup checks require a checkout and notebook collection differs by
@@ -47,7 +73,7 @@ installation. Compare matching test identities before interpreting count gaps.
 
 <!-- matrix:start -->
 
-| Python | Target | NumPy floor | NumPy ref | Known high | pytest | Matplotlib | SciPy | scikit-learn |
+| Python | Target | NumPy floor | NumPy ref | NumPy upper probe | pytest | Matplotlib | SciPy | scikit-learn |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 3.5 | Blocked runtime | — | 1.18.5 | — | — | — | — | — |
 | 3.6 | Blocked runtime | — | 1.19.5 | — | — | — | — | — |
@@ -84,15 +110,41 @@ installation. Compare matching test identities before interpreting count gaps.
     py -3.13 ci\matrix.py --selection pr --os windows
     py -3.13 ci\matrix.py --selection all --versions latest --format json
     py -3.13 ci\matrix.py --selection experimental
-    py -3.13 ci\local.py --selection quick --dry-run
+    py -3.13 ci\run.py --selection quick --dry-run
 
 Quick is for manual development. PR samples lifecycle boundaries. All covers
 every regular target for release checks (reference) or monthly discovery
-(latest). JSON contains an include array for future hosted orchestration.
+(latest). JSON contains an include array for the hosted workflow.
 Preview includes other operating systems. Local execution uses only this OS.
 Experimental interpreters are blocked by package metadata and appear only in
 human previews. Evaluate them with NumPy alone after resolving metadata,
 interpreter availability and the pre-3.8 installation checker limitation.
+
+## Choosing dependency versions
+
+`--selection` chooses the jobs. `--versions` controls dependency resolution
+for base jobs. The pilot uses the default reference strategy.
+
+| Strategy | NumPy at runtime | Test tools for Basic and Full |
+| --- | --- | --- |
+| reference | Fixed reference version | Selected direct dependencies pinned |
+| minimum | Fixed NumPy floor candidate | Resolved by pip |
+| latest | Resolved by pip | Resolved by pip |
+
+The minimum strategy only probes the NumPy floor. Testing the lowest versions
+of other dependencies is still pending. Latest can change between runs.
+A reference run can also vary because transitive dependencies are unpinned.
+
+Boundary jobs keep their own NumPy target and reference tool pins under
+every strategy. An upper probe tests a specific version and does not cap
+pip resolution. Platform constraints apply throughout. The runner preserves
+the runtime NumPy version when adding test tools.
+
+Compare plans without installing packages.
+
+    py -3.13 ci\matrix.py --selection quick --versions minimum
+    py -3.13 ci\matrix.py --selection quick --versions reference
+    py -3.13 ci\matrix.py --selection quick --versions latest
 
 ## Fork pilot
 
@@ -126,8 +178,8 @@ Use the same launcher in both environments. Copy the job ID from the preview
 or the JSON include entry. Run it on the matching OS.
 
     py -3.13 ci\matrix.py --selection quick --os windows
-    py -3.13 ci\local.py --job windows-py3.13-full-np2.2.6-reference --dry-run
-    py -3.13 ci\local.py --job windows-py3.13-full-np2.2.6-reference -- -q -k "test_node and test_len"
+    py -3.13 ci\run.py --job windows-py3.13-full-np2.2.6-reference --dry-run
+    py -3.13 ci\run.py --job windows-py3.13-full-np2.2.6-reference -- -q -k "test_node and test_len"
 
 Job IDs are independent of ordering. The default lookup searches all regular
 targets. Add --selection quick or --selection pr to require membership.
@@ -149,11 +201,11 @@ when reproducing failures involving unpinned packages.
 
 ## Run locally
 
-    py -3.13 ci\local.py --python 3.13
-    py -3.13 ci\local.py --python 3.8 --numpy 1.19.5
-    py -3.13 ci\local.py --profile basic -- -q -k "test_node and test_len"
-    py -3.13 ci\local.py --profile full -- -q -k "test_node and test_len"
-    py -3.13 ci\local.py --selection quick -- -q -k "test_node and test_len"
+    py -3.13 ci\run.py --python 3.13
+    py -3.13 ci\run.py --python 3.8 --numpy 1.19.5
+    py -3.13 ci\run.py --profile basic -- -q -k "test_node and test_len"
+    py -3.13 ci\run.py --profile full -- -q -k "test_node and test_len"
+    py -3.13 ci\run.py --selection quick -- -q -k "test_node and test_len"
 
 A single invocation defaults to the launcher version, runtime and both modes.
 Use --install source or --install wheel to isolate a mode. A selection owns
@@ -166,12 +218,8 @@ test outputs are temporary. Use a different absolute report path for each run.
 - Basic adds pytest, its fixture plugins and Matplotlib. Jupyter, IPython,
   SciPy and scikit-learn must be absent. Full installs tests and optional
   extras without requesting docs. Neither profile enables slow or SPA by default.
-- Reference pins selected direct dependencies. Minimum selects the NumPy
-  floor. Latest resolves available packages. In minimum and latest, tools float.
-  For the known pytest plugin issue, add --constraints ci/pilot-constraints.txt
-  before -- if needed. Targeted boundary rows always keep their explicit pins.
-  Platform rules apply in every strategy. Incompatible requirements fail
-  installation. The first NumPy resolution remains pinned during test setup.
+- For the known pytest plugin issue, add --constraints ci/pilot-constraints.txt
+  before -- if needed. Incompatible requirements fail installation.
 - Local validation snapshots current contents of Git-tracked files, including
   unstaged edits and staged additions. Stage new source files before testing.
   The launcher and matrix run directly from ci/. New scripts can be tried
@@ -187,7 +235,7 @@ test outputs are temporary. Use a different absolute report path for each run.
 
 Run the focused Windows matrix in Command Prompt without redirecting stdout.
 
-    py -3.13 ci\local.py --selection quick -- -q -k "test_node and test_len"
+    py -3.13 ci\run.py --selection quick -- -q -k "test_node and test_len"
     echo %ERRORLEVEL%
 
 The console prints the report path, local timestamps with UTC offset, stage

@@ -1,4 +1,8 @@
-"""Preview Nengo CI targets and regenerate the compatibility table (Python 3.11+)."""
+"""Plan compatibility jobs from matrix.toml using Python 3.11 or newer.
+
+The runner imports this module. Invoke it directly to preview targets,
+export a GitHub Actions matrix or refresh the compatibility tables.
+"""
 
 import argparse
 import json
@@ -29,6 +33,7 @@ def version(value):
 
 
 def load(path=CI / "matrix.toml"):
+    """Validate the configuration and check each default plan for conflicts."""
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     supported = data["python"]
     legacy = data["experimental"]
@@ -41,14 +46,15 @@ def load(path=CI / "matrix.toml"):
         version(pin)
     for py, pins in supported.items():
         require(
-            set(pins) == {"minimum", "known", "numpy", *TOOLS}, f"Check keys for {py}"
+            set(pins) == {"min_numpy", "upper_probe_numpy", "reference_numpy", *TOOLS},
+            f"Check keys for {py}",
         )
         for pin in pins.values():
             version(pin)
         require(
-            version(pins["minimum"])
-            <= version(pins["numpy"])
-            <= version(pins["known"]),
+            version(pins["min_numpy"])
+            <= version(pins["reference_numpy"])
+            <= version(pins["upper_probe_numpy"]),
             f"Invalid NumPy range for {py}",
         )
     for name, allowed in (
@@ -75,7 +81,7 @@ def load(path=CI / "matrix.toml"):
             and item["reason"],
             "Invalid boundary",
         )
-        if item["numpy"] not in ("minimum", "known"):
+        if item["numpy"] not in ("min_numpy", "upper_probe_numpy"):
             version(item["numpy"])
     for rule in data.get("constraint", []):
         require(
@@ -93,17 +99,21 @@ def load(path=CI / "matrix.toml"):
 
 
 def target(data, py, system, profile, strategy="reference", numpy=None, reason="base"):
+    """Resolve one profile into package pins, including platform constraints."""
     require(
         system in data["platforms"] and profile in PROFILES and strategy in STRATEGIES,
         "Invalid target",
     )
     require(py in data["python"], f"Python {py} is experimental or undefined")
     pins = data["python"][py]
+    # An explicit NumPy pin takes precedence. Latest lets pip resolve it.
     chosen = (
         numpy
-        or {"minimum": pins["minimum"], "reference": pins["numpy"], "latest": None}[
-            strategy
-        ]
+        or {
+            "minimum": pins["min_numpy"],
+            "reference": pins["reference_numpy"],
+            "latest": None,
+        }[strategy]
     )
     constraints = {}
     if chosen:
@@ -123,6 +133,7 @@ def target(data, py, system, profile, strategy="reference", numpy=None, reason="
 
 
 def plan(data, selection, strategy="reference"):
+    """Expand one selection into the same job records for local and hosted runs."""
     if selection == "pilot":
         rows = [
             r
@@ -166,6 +177,7 @@ def plan(data, selection, strategy="reference"):
     if selection in ("pr", "all"):
         for item in data["boundary"]:
             py = item["python"]
+            # A boundary can name a per-Python field or give an exact version.
             pin = data["python"][py].get(item["numpy"], item["numpy"])
             row = target(
                 data, py, "linux", item["profile"], "reference", pin, item["reason"]
@@ -213,7 +225,19 @@ def summary(data):
     ]
     for py, pins in data["python"].items():
         rows.append(
-            [py, "Full", *(pins[k] for k in ("minimum", "numpy", "known", *TOOLS))]
+            [
+                py,
+                "Full",
+                *(
+                    pins[k]
+                    for k in (
+                        "min_numpy",
+                        "reference_numpy",
+                        "upper_probe_numpy",
+                        *TOOLS,
+                    )
+                ),
+            ]
         )
     sections = [
         table(
@@ -222,7 +246,7 @@ def summary(data):
                 "Target",
                 "NumPy floor",
                 "NumPy ref",
-                "Known high",
+                "NumPy upper probe",
                 "pytest",
                 "Matplotlib",
                 "SciPy",
@@ -253,6 +277,7 @@ def summary(data):
 
 
 def docs(data, update, path=CI / "README.md"):
+    """Check or replace only the marked compatibility tables in the README."""
     start, end = "<!-- matrix:start -->", "<!-- matrix:end -->"
     raw = path.read_bytes()
     text = raw.decode("utf-8")
@@ -277,6 +302,7 @@ def docs(data, update, path=CI / "README.md"):
 
 
 def main():
+    """Print the selected jobs or perform a documentation operation."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--selection", choices=SELECTIONS, default="quick")
     parser.add_argument("--versions", choices=STRATEGIES, default="reference")

@@ -1,4 +1,9 @@
-"""Run from a modern build interpreter, e.g. py -3.13 ci/local.py --python 3.8."""
+"""Run Nengo compatibility checks locally or in GitHub Actions.
+
+Launch this script with Python 3.11 or newer. Each selected target runs in
+its own environment using the requested Python version. Use --dry-run to
+inspect the plan before building or installing packages.
+"""
 
 import argparse
 import hashlib
@@ -41,12 +46,15 @@ def snapshot(work):
 
 
 def environment(report, work, name, launcher):
+    """Create an isolated environment and return its Python executable."""
     path = work / name
     report.command(work, *launcher, "-I", "-m", "venv", path)
     return path / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
 def build(report, work, tree):
+    """Build both distributions once and return the wheel for validation."""
+    # The default build creates the wheel from the sdist to exercise both artifacts.
     python = environment(report, work, "builder", [sys.executable])
     report.command(work, python, "-I", "-m", "pip", "install", "build")
     dist = work / "dist"
@@ -58,6 +66,7 @@ def build(report, work, tree):
 
 
 def interpreter(python, target):
+    """Check the Python major and minor version and collect runtime metadata."""
     info = json.loads(
         subprocess.check_output(
             [
@@ -79,8 +88,9 @@ def interpreter(python, target):
 
 
 def reproduce(args, row, mode):
+    """Build a shell command for one installation mode on the same OS."""
     command = ["py", "-3.13"] if os.name == "nt" else ["python3.13"]
-    command += ["ci/local.py", "--install", mode, "--versions", args.versions]
+    command += ["ci/run.py", "--install", mode, "--versions", args.versions]
     if "job" in row:
         command += ["--job", row["job"]]
     else:
@@ -97,6 +107,7 @@ def reproduce(args, row, mode):
 
 
 def validate(work, tree, mode, wheel, args, row, report):
+    """Exercise the NumPy-only install before adding any test dependencies."""
     profile = row["profile"]
     target = row["python"]
     numpy = row["pins"].get("numpy")
@@ -143,6 +154,7 @@ def validate(work, tree, mode, wheel, args, row, report):
                 cwd=work,
                 text=True,
             ).strip()
+            # Keep the resolved NumPy version fixed as optional packages are added.
             install.append("numpy==" + check[-1])
         report.current["numpy"] = check[-1]
         report.command(work, *check, "runtime")
@@ -166,6 +178,7 @@ def validate(work, tree, mode, wheel, args, row, report):
         report.command(work, *pip, "check")
         report.command(work, *pip, "freeze", inventory="dependencies.txt")
         report.command(work, *check, profile)
+    # Run wheel tests outside the checkout so local files cannot mask missing modules.
     with report.stage("pytest"):
         try:
             report.command(
@@ -189,6 +202,7 @@ def validate(work, tree, mode, wheel, args, row, report):
 
 
 def main():
+    """Resolve CLI options into host-compatible jobs and finalize the run report."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reports", type=Path, default=ROOT / ".ci-reports")
     parser.add_argument("--python")
@@ -290,15 +304,18 @@ def main():
 
 
 def digest(path):
+    """Compute the SHA-256 checksum of a wheel without loading it all into memory."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def execute(work, rows, args, report):
+    """Prepare shared artifacts and run each installation independently."""
     modes = ["wheel", "source"] if args.install == "both" else [args.install]
     report.set_plan(rows, modes, bool(args.wheel))
     with report.stage("snapshot"):
         tree = snapshot(work)
+    # Record failures and keep independent jobs running, including source if build fails.
     failures = {}
     wheel = None
     if "wheel" in modes:

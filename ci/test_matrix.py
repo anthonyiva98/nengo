@@ -1,4 +1,4 @@
-"""Offline matrix and local orchestration regression checks."""
+"""Offline matrix and runner orchestration regression checks."""
 
 import ast
 import io
@@ -10,8 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import local
 import matrix
+import run as runner
 
 
 class MatrixTests(unittest.TestCase):
@@ -32,6 +32,7 @@ class MatrixTests(unittest.TestCase):
             self.assertIn(row, matrix.plan(self.data, "all"))
 
     def test_job_roundtrip(self):
+        # Every ID emitted for a hosted job must resolve to that same row locally.
         for strategy in matrix.STRATEGIES:
             for selection in ("pilot", "quick", "pr", "all"):
                 for row in matrix.plan(self.data, selection, strategy):
@@ -41,7 +42,7 @@ class MatrixTests(unittest.TestCase):
                         "linux": "linux",
                     }[row["os"]]
                     argv = [
-                        "local.py",
+                        "run.py",
                         "--job",
                         row["job"],
                         "--versions",
@@ -51,7 +52,7 @@ class MatrixTests(unittest.TestCase):
                     with patch.object(sys, "platform", platform), patch.object(
                         sys, "argv", argv
                     ), patch("sys.stdout", new_callable=io.StringIO) as output:
-                        local.main()
+                        runner.main()
                         self.assertEqual(ast.literal_eval(output.getvalue()), row)
 
     def test_invalid_job(self):
@@ -66,18 +67,18 @@ class MatrixTests(unittest.TestCase):
             (jobs[-1]["job"], ["--selection", "quick"], "Unknown job"),
         ]:
             with patch.object(sys, "platform", "linux"), patch.object(
-                sys, "argv", ["local.py", "--job", job, "--dry-run", *options]
+                sys, "argv", ["run.py", "--job", job, "--dry-run", *options]
             ), patch("sys.stderr", new_callable=io.StringIO) as err:
                 with self.assertRaises(SystemExit) as caught:
-                    local.main()
+                    runner.main()
                 self.assertEqual(caught.exception.code, 2)
                 self.assertIn(message, err.getvalue())
 
     def test_interpreter(self):
         version = "%d.%d" % sys.version_info[:2]
-        self.assertTrue(local.interpreter(sys.executable, version)["executable"])
+        self.assertTrue(runner.interpreter(sys.executable, version)["executable"])
         with self.assertRaisesRegex(ValueError, "Expected Python"):
-            local.interpreter(sys.executable, "0.0")
+            runner.interpreter(sys.executable, "0.0")
 
     def test_legacy(self):
         for row in matrix.plan(self.data, "experimental"):
@@ -151,9 +152,9 @@ class MatrixTests(unittest.TestCase):
             sha256=None,
         )
         with tempfile.TemporaryDirectory() as tmp, patch.object(
-            local, "snapshot"
-        ), patch.object(local, "build") as build, patch.object(
-            local, "validate"
+            runner, "snapshot"
+        ), patch.object(runner, "build") as build, patch.object(
+            runner, "validate"
         ) as validate:
             wheel = Path(tmp) / "fake.whl"
             wheel.write_bytes(b"test")
@@ -165,8 +166,8 @@ class MatrixTests(unittest.TestCase):
                 None,
             ]
             with self.assertRaises(SystemExit) as caught:
-                local.execute(
-                    Path(tmp), rows, args, local.Report(Path(tmp), local.ROOT)
+                runner.execute(
+                    Path(tmp), rows, args, runner.Report(Path(tmp), runner.ROOT)
                 )
             self.assertEqual(caught.exception.code, 1)
             self.assertIn("Failed modes", stderr.getvalue())
@@ -181,8 +182,8 @@ class MatrixTests(unittest.TestCase):
     @patch("sys.stderr", new_callable=io.StringIO)
     def test_hash_mismatch(self, stderr, stdout):
         with tempfile.TemporaryDirectory() as tmp, patch.object(
-            local, "snapshot"
-        ), patch.object(local, "validate") as validate:
+            runner, "snapshot"
+        ), patch.object(runner, "validate") as validate:
             root = Path(tmp)
             path = root / "artifacts" / "fake.whl"
             path.parent.mkdir()
@@ -196,11 +197,11 @@ class MatrixTests(unittest.TestCase):
                 sha256="0" * 64,
             )
             with self.assertRaises(SystemExit):
-                local.execute(
+                runner.execute(
                     root,
                     matrix.plan(self.data, "quick")[:1],
                     args,
-                    local.Report(root, local.ROOT),
+                    runner.Report(root, runner.ROOT),
                 )
             validate.assert_called_once()
             self.assertIn("SHA256 mismatch", stderr.getvalue())

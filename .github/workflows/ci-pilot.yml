@@ -66,6 +66,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # A packaging failure should still leave us with independent source results.
   source:
     needs: plan
     name: Source / ${{ matrix.job }}
@@ -82,13 +83,14 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+          # Keep the modern launcher on PATH when the target uses older Python.
           update-environment: false
       - name: Validate source
         env:
           TARGET: ${{ steps.target.outputs.python-path }}
           JOB_ID: ${{ matrix.job }}
         run: |
-          python ci/local.py --selection pilot --job "$JOB_ID" --target-python "$TARGET" \
+          python ci/run.py --selection pilot --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install source -- -q -k "$PYTEST_FILTER"
       - &reports
         if: always()
@@ -119,7 +121,7 @@ jobs:
           JOB_ID: ${{ matrix.job }}
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
-          python ci/local.py --selection pilot --job "$JOB_ID" --target-python "$TARGET" \
+          python ci/run.py --selection pilot --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install wheel --wheel dist/*.whl --sha256 "$SHA256" \
             -- -q -k "$PYTEST_FILTER"
       - *reports
