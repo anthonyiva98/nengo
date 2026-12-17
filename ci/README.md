@@ -23,7 +23,7 @@ when replaying them on this revision.
 4. `reporting.py` records each stage as it happens. The runner removes the
    temporary environments and keeps the reports for diagnosis.
 
-The launcher runs `test_matrix.py` and `test_reporting.py` separately via
+The launcher runs `test_matrix.py`, `test_reporting.py` and `test_aggregate.py` separately via
 unittest in the infrastructure job. These checks need no Nengo installation.
 
 ## Developer actions
@@ -201,6 +201,13 @@ flowchart TD
     verify --> test[Run wheel install checks]
     editable --> sr[Source report]
     test --> wr[Wheel report]
+    rows -->|Expected targets| summary[Summarize results]
+    infrastructure -->|Status| summary
+    hash -->|Expected digest| summary
+    sr --> summary
+    wr --> summary
+    summary --> page[GitHub run summary]
+    summary --> files[Combined Markdown and JSON]
 ```
 
 Read the workflow by dependency, even when a declaration appears above its
@@ -286,6 +293,40 @@ test outputs are temporary. Use a different absolute report path for each run.
   gives a nonzero final exit status. Temporary distributions and environments
   are removed on exit. This pilot does not publish or change hosted CI.
 
+## Reading the combined report
+
+Start on the GitHub run Summary page. The final job lists upstream results,
+installation outcomes, failed stages, JUnit failures and selected timings.
+Expand the reproduction section for commands. Use the original job logs for
+setup failures and the individual report artifacts for detailed evidence.
+The `combined-report-<attempt>` artifact contains `combined.md` and
+`combined.json` for seven days. The JSON includes per-installation timings,
+pytest counts, recorded test IDs, pinned packages and replay commands.
+
+The summary runs after failures unless cancelled. Missing, blocked, duplicate
+or unreadable reports and unsuccessful upstream jobs prevent a passing result.
+It checks both installation modes against the plan and compares reported wheel
+hashes to the build output. Use **Re-run all jobs** for a complete new summary.
+A partial retry leaves missing reports because earlier attempts are excluded.
+
+Different Python versions, package inventories, deselected counts and JUnit
+IDs are observations for review. Compare like profiles and filters. JUnit IDs
+describe reported tests, not all collected tests. Deselected counts are read
+from pytest output when present. Matching inventories do not establish that
+seeds or effective configuration match.
+
+To combine a local run from the repository root, replace RUN with the UTC
+folder name printed by the runner.
+
+    py -3.13 ci\aggregate.py --reports .ci-reports\RUN --output .ci-reports\RUN\combined
+
+For downloaded reports, extract both report ZIPs into separate subfolders
+under one empty directory and point --reports at that directory. Use only
+one run at a time. Without GitHub metadata, expected modes come from the
+supplied summaries. A completely absent artifact cannot be inferred locally.
+Both files are written before returning a nonzero status for incomplete or
+failed results. The aggregator never executes commands from reports.
+
 ## Timing and reports
 
 Run the focused Windows matrix in Command Prompt without redirecting stdout.
@@ -324,6 +365,7 @@ sharing as they can contain local paths, pip output and test data.
 After modifying reporting, run the offline checks from the repository root.
 
     py -3.13 -m unittest discover -s ci -p "test_reporting.py"
+    py -3.13 -m unittest discover -s ci -p "test_aggregate.py"
     py -3.13 -m unittest discover -s ci -p "test_matrix.py"
 
 ### Reading progress

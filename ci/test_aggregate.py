@@ -1,0 +1,173 @@
+"""Offline coverage of complete, failed and partially uploaded runs."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import aggregate
+
+
+class AggregateTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.target = dict(job="target-1", profile="full")
+        self.plan = [self.target]
+
+    def write(self, mode, status="passed", name="example", parent=None):
+        folder = self.root / (parent or mode)
+        job = folder / "job"
+        job.mkdir(parents=True)
+        failure = status == "failed"
+        case = "<failure/>" if failure else ""
+        (job / "pytest.xml").write_text(
+            f'<testsuite><testcase classname="suite" name="{name}">{case}</testcase></testsuite>'
+        )
+        record = dict(
+            label="job",
+            target=self.target,
+            mode=mode,
+            seconds=2,
+            status=status,
+            stages=[dict(name="simulation", status="passed")],
+            pytest=dict(tests=1, failures=int(failure), errors=0, skipped=0),
+            reproduce="python ci/run.py --install " + mode,
+        )
+        if failure:
+            record["failed_stage"] = "pytest"
+        data = dict(
+            install=mode,
+            targets=self.plan,
+            revision="abcdef",
+            status=status,
+            wheel_sha256="abc",
+            jobs=[record],
+        )
+        (folder / "summary.json").write_text(json.dumps(data))
+        return job
+
+    def test_one_local_run_both_modes(self):
+        for mode in aggregate.MODES:
+            self.write(mode)
+        records = []
+        for mode in aggregate.MODES:
+            path = self.root / mode / "summary.json"
+            run = json.loads(path.read_text())
+            path.unlink()
+            (path.parent / "job").rename(self.root / ("job-" + mode))
+            records.append(dict(run["jobs"][0], label="job-" + mode))
+        (self.root / "summary.json").write_text(
+            json.dumps(dict(run, jobs=records, install="both"))
+        )
+        result = aggregate.collect(self.root)
+        self.assertEqual(result["pytest"]["tests"], 2)
+        self.assertEqual(result["simulations"], 2)
+        self.assertEqual(result["status"], "passed")
+
+    def test_runtime_only(self):
+        self.target["profile"] = "runtime"
+        folder = self.write("source")
+        (folder / "pytest.xml").unlink()
+        path = folder.parent / "summary.json"
+        data = json.loads(path.read_text())
+        del data["jobs"][0]["pytest"]
+        path.write_text(json.dumps(data))
+        self.assertEqual(aggregate.collect(self.root)["status"], "passed")
+
+    def test_pair(self):
+        self.write("source")
+        self.write("wheel")
+        result = aggregate.collect(self.root, self.plan, digest="abc")
+        self.assertEqual(
+            (result["status"], result["passed"], result["expected"]), ("passed", 2, 2)
+        )
+        self.assertFalse(result["observations"])
+
+    def test_differences_are_advisory(self):
+        for i, mode in enumerate(aggregate.MODES):
+            folder = self.write(mode, name=mode)
+            (folder / "run.log").write_text(f"1 passed, {12+i} deselected")
+            (folder / "dependencies.txt").write_text(f"package=={i}.0")
+        result = aggregate.collect(self.root)
+        self.assertEqual(len(result["observations"]), 3)
+        self.assertEqual(result["status"], "passed")
+
+    def test_missing_and_blocked(self):
+        self.write("source")
+        for outcome, status in [("success", "missing"), ("skipped", "blocked")]:
+            result = aggregate.collect(self.root, self.plan, dict(wheel=outcome))
+            self.assertNotEqual(result["status"], "passed")
+            self.assertEqual(result["targets"]["target-1"]["wheel"]["status"], status)
+
+    def test_empty(self):
+        self.assertNotEqual(aggregate.collect(self.root)["status"], "passed")
+
+    def test_wrong_build_or_revision(self):
+        self.write("wheel")
+        self.assertTrue(aggregate.collect(self.root, digest="xyz")["errors"])
+        self.assertTrue(aggregate.collect(self.root, revision="other")["errors"])
+
+    def test_duplicate(self):
+        self.write("source")
+        self.write("source", parent="again")
+        self.assertNotEqual(aggregate.collect(self.root)["status"], "passed")
+
+    def test_partial_data(self):
+        self.write("source")
+        (self.root / "summary.json").write_text("{")
+        result = aggregate.collect(self.root, self.plan)
+        self.assertEqual(result["passed"], 1)
+        self.assertIn("Cannot use", aggregate.render(result))
+
+    def test_bad_xml(self):
+        (self.write("source") / "pytest.xml").write_text("<")
+        self.assertTrue(aggregate.collect(self.root)["errors"])
+
+    def test_hosted_failure_still_publishes(self):
+        self.write("source", "failed", name="broken")
+        self.write("wheel")
+        needs = dict(
+            plan=dict(
+                result="success",
+                outputs=dict(matrix=json.dumps(dict(include=self.plan))),
+            ),
+            source=dict(result="failure"),
+            wheel=dict(result="success"),
+            build=dict(result="success", outputs=dict(sha256="abc")),
+        )
+        page = self.root / "page"
+        out = self.root / "combined"
+        with patch.dict(
+            os.environ,
+            CI_NEEDS=json.dumps(needs),
+            GITHUB_SHA="abcdef",
+            GITHUB_STEP_SUMMARY=str(page),
+        ), patch.object(
+            sys,
+            "argv",
+            [
+                "aggregate",
+                "--reports",
+                str(self.root),
+                "--output",
+                str(out),
+                "--github",
+            ],
+        ):
+            with patch("builtins.print"):
+                self.assertEqual(aggregate.main(), 1)
+        text = page.read_text(encoding="utf-8")
+        self.assertEqual(text, (out / "combined.md").read_text(encoding="utf-8"))
+        self.assertIn("suite.broken", text)
+        self.assertIn("failed · pytest", text)
+        self.assertEqual(json.loads((out / "combined.json").read_text())["passed"], 1)
+
+    def test_failed_infrastructure(self):
+        self.write("source")
+        self.write("wheel")
+        result = aggregate.collect(self.root, self.plan, dict(infrastructure="failure"))
+        self.assertNotEqual(result["status"], "passed")
+        self.assertEqual(result["passed"], 2)

@@ -51,6 +51,8 @@ jobs:
         run: python -m unittest discover -s ci -p test_matrix.py
       - name: Test progress and failure reports
         run: python -m unittest discover -s ci -p test_reporting.py
+      - name: Test report aggregation
+        run: python -m unittest discover -s ci -p test_aggregate.py
       - name: Check README tables against the matrix
         run: python ci/matrix.py --check-docs
 
@@ -148,3 +150,34 @@ jobs:
             --reports reports --install wheel --wheel dist/*.whl --sha256 "$SHA256" \
             -- -q -k "$PYTEST_FILTER"
       - *reports
+
+  summary:
+    name: Summarize compatibility results
+    needs: [plan, infrastructure, build, source, wheel]
+    # Include partial results after failures. Never mix attempts or unrelated artifacts.
+    if: ${{ !cancelled() && github.repository == 'anthonyiva98/nengo' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *launcher
+      - name: Collect source and wheel reports for this attempt
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: reports-*-${{ github.run_attempt }}
+          path: collected
+      - name: Compare reports with the plan and publish the run summary
+        if: ${{ !cancelled() }}
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
+          DOWNLOAD_RESULT: ${{ steps.download.outcome }}
+        run: python ci/aggregate.py --reports collected --output combined --github
+      - name: Preserve Markdown and JSON even when validation failed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: combined-report-${{ github.run_attempt }}
+          path: combined/
+          if-no-files-found: error
+          retention-days: 7
