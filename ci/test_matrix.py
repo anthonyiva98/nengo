@@ -22,9 +22,18 @@ class MatrixTests(unittest.TestCase):
         for name, count in [("quick", 10), ("pr", 24), ("all", 30)]:
             self.assertEqual(len(matrix.plan(self.data, name)), count)
 
+    def test_pilot(self):
+        for py in self.data["python"]:
+            self.data["reference"] = py
+            (row,) = matrix.plan(self.data, "pilot")
+            self.assertEqual(
+                (row["os"], row["python"], row["profile"]), ("linux", py, "full")
+            )
+            self.assertIn(row, matrix.plan(self.data, "all"))
+
     def test_job_roundtrip(self):
         for strategy in matrix.STRATEGIES:
-            for selection in ("quick", "pr", "all"):
+            for selection in ("pilot", "quick", "pr", "all"):
                 for row in matrix.plan(self.data, selection, strategy):
                     platform = {
                         "windows": "win32",

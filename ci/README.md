@@ -94,6 +94,32 @@ Experimental interpreters are blocked by package metadata and appear only in
 human previews. Evaluate them with NumPy alone after resolving metadata,
 interpreter availability and the pre-3.8 installation checker limitation.
 
+## Fork pilot
+
+The pilot workflow is handwritten. It reads the matrix at run time. Preview it
+from any OS with the following command.
+
+    py -3.13 ci\matrix.py --selection pilot --format json
+
+The pilot takes the Linux Full row for the reference Python from matrix.toml.
+Changing the reference updates the target automatically. The launcher stays
+on Python 3.13. Review runner availability before changing the target.
+The shared pytest filter exercises a small subset of the suite.
+
+On the personal fork, enable Actions and push the reviewed commit to
+ci/pilot-run to start the pilot. Normal ci/pilot pushes do not trigger it.
+Check the destination before pushing. Use the Actions page to rerun a commit.
+
+    git remote get-url --push origin
+    git push origin HEAD:refs/heads/ci/pilot-run
+
+Infrastructure checks, matrix selection and the distribution build run
+independently. Source needs only the matrix. Wheel also needs the built
+distribution and verifies its SHA-256. Download the source and wheel reports
+from the run page within seven days. If setup failed before a report was
+created, inspect the failed step log. No publishing or deployment is involved.
+The fork guard and trigger are temporary. Review both before upstream use.
+
 ## Run one matrix target locally or on a hosted runner
 
 Use the same launcher in both environments. Copy the job ID from the preview

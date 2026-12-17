@@ -10,7 +10,7 @@ import tomllib
 CI = Path(__file__).resolve().parent
 PROFILES = ("runtime", "basic", "full")
 STRATEGIES = ("reference", "minimum", "latest")
-SELECTIONS = ("quick", "pr", "all", "experimental")
+SELECTIONS = ("pilot", "quick", "pr", "all", "experimental")
 SYSTEMS = ("linux", "windows", "macos")
 TOOLS = ("pytest", "matplotlib", "scipy", "scikit-learn")
 
@@ -123,6 +123,17 @@ def target(data, py, system, profile, strategy="reference", numpy=None, reason="
 
 
 def plan(data, selection, strategy="reference"):
+    if selection == "pilot":
+        rows = [
+            r
+            for r in plan(data, "all", strategy)
+            if r["os"] == "linux"
+            and r["python"] == data["reference"]
+            and r["profile"] == "full"
+            and r["reason"] == "base"
+        ]
+        require(len(rows) == 1, "Expected one Linux reference job")
+        return rows
     if selection == "experimental":
         return [
             dict(
