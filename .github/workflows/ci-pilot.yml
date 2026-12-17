@@ -1,13 +1,15 @@
 name: Nengo CI pilot
 on:
   push:
-    branches: [ci/pilot-run]
+    branches: [ci/pilot-run, ci/pilot-latest]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
+  # Keep dependency discovery independent from reference validation.
+  CI_VERSIONS: ${{ github.ref == 'refs/heads/ci/pilot-latest' && 'latest' || 'reference' }}
   PYTEST_FILTER: test_node and test_len
 
 # Pin each action to the commit of its own release. Update the SHA and tag together.
@@ -36,7 +38,7 @@ jobs:
       - name: Export pilot targets as JSON
         id: plan
         run: |
-          rows=$(python ci/matrix.py --selection pilot --format json)
+          rows=$(python ci/matrix.py --selection pilot --versions "$CI_VERSIONS" --format json)
           echo "matrix=$rows" >> "$GITHUB_OUTPUT"
 
   infrastructure:
@@ -112,7 +114,7 @@ jobs:
           TARGET: ${{ steps.target.outputs.python-path }}
           JOB_ID: ${{ matrix.job }}
         run: |
-          python ci/run.py --selection pilot --job "$JOB_ID" --target-python "$TARGET" \
+          python ci/run.py --selection pilot --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install source -- -q -k "$PYTEST_FILTER"
       - &reports
         name: Upload available reports even after a failed check
@@ -146,7 +148,7 @@ jobs:
           JOB_ID: ${{ matrix.job }}
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
-          python ci/run.py --selection pilot --job "$JOB_ID" --target-python "$TARGET" \
+          python ci/run.py --selection pilot --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install wheel --wheel dist/*.whl --sha256 "$SHA256" \
             -- -q -k "$PYTEST_FILTER"
       - *reports

@@ -44,19 +44,24 @@ def load(path=CI / "matrix.toml"):
         require(re.fullmatch(r"3\.\d+", py), f"Invalid interpreter {py}")
     for pin in legacy.values():
         version(pin)
-    for py, pins in supported.items():
+    defaults = data["reference_tools"]
+    require(set(defaults) == set(TOOLS), "Check reference tool names")
+    for pin in defaults.values():
+        version(pin)
+    for py, overrides in supported.items():
+        # Expand defaults here so planning and README generation use the same pins.
+        pins = defaults | overrides
         require(
-            set(pins) == {"min_numpy", "upper_probe_numpy", "reference_numpy", *TOOLS},
+            set(pins) == {"min_numpy", "reference_numpy", *TOOLS},
             f"Check keys for {py}",
         )
         for pin in pins.values():
             version(pin)
         require(
-            version(pins["min_numpy"])
-            <= version(pins["reference_numpy"])
-            <= version(pins["upper_probe_numpy"]),
+            version(pins["min_numpy"]) <= version(pins["reference_numpy"]),
             f"Invalid NumPy range for {py}",
         )
+        supported[py] = pins
     for name, allowed in (
         ("platforms", SYSTEMS),
         ("quick", supported),
@@ -81,8 +86,11 @@ def load(path=CI / "matrix.toml"):
             and item["reason"],
             "Invalid boundary",
         )
-        if item["numpy"] not in ("min_numpy", "upper_probe_numpy"):
-            version(item["numpy"])
+        if item["numpy"] != "min_numpy":
+            floor = supported[item["python"]]["min_numpy"]
+            require(
+                version(item["numpy"]) >= version(floor), "Boundary below NumPy floor"
+            )
     for rule in data.get("constraint", []):
         require(
             rule["python"] in supported
@@ -220,7 +228,7 @@ def table(header, rows):
 
 def summary(data):
     rows = [
-        [py, "Blocked runtime", "—", np, "—", "—", "—", "—", "—"]
+        [py, "Blocked runtime", "—", np, "—", "—", "—", "—"]
         for py, np in data["experimental"].items()
     ]
     for py, pins in data["python"].items():
@@ -233,7 +241,6 @@ def summary(data):
                     for k in (
                         "min_numpy",
                         "reference_numpy",
-                        "upper_probe_numpy",
                         *TOOLS,
                     )
                 ),
@@ -246,7 +253,6 @@ def summary(data):
                 "Target",
                 "NumPy floor",
                 "NumPy ref",
-                "NumPy upper probe",
                 "pytest",
                 "Matplotlib",
                 "SciPy",

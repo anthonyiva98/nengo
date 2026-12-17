@@ -2,8 +2,8 @@
 
 import ast
 import io
-import sys
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +17,43 @@ import run as runner
 class MatrixTests(unittest.TestCase):
     def setUp(self):
         self.data = matrix.load()
+
+    def test_shared_tool_overrides(self):
+        raw = (matrix.CI / "matrix.toml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "matrix.toml"
+            path.write_text(
+                raw.replace(
+                    "[reference_tools]", '[reference_tools]\nunknown = "1.0.0"'
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "reference tool"):
+                matrix.load(path)
+        self.assertEqual(
+            self.data["python"]["3.13"]["pytest"],
+            self.data["reference_tools"]["pytest"],
+        )
+        self.assertEqual(self.data["python"]["3.8"]["pytest"], "8.3.5")
+
+    def test_discovery(self):
+        (latest,) = matrix.plan(self.data, "pilot", "latest")
+        (reference,) = matrix.plan(self.data, "pilot")
+        self.assertEqual(latest["pins"], {})
+        self.assertNotEqual(latest["job"], reference["job"])
+        self.assertEqual(latest["python"], reference["python"])
+        self.assertEqual(set(reference["pins"]), {"numpy", *matrix.TOOLS})
+
+    def test_boundary_below_floor(self):
+        raw = (matrix.CI / "matrix.toml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "matrix.toml"
+            path.write_text(
+                raw.replace('numpy = "min_numpy"', 'numpy = "0.0.1"', 1),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "below NumPy floor"):
+                matrix.load(path)
 
     def test_counts(self):
         for name, count in [("quick", 10), ("pr", 24), ("all", 30)]:

@@ -62,10 +62,11 @@ unittest in the infrastructure job. These checks need no Nengo installation.
 
 ## Compatibility targets
 
-Each Python row defines three NumPy targets. `min_numpy` selects the floor,
-`reference_numpy` selects the default, and `upper_probe_numpy` selects a fixed
-high version for investigation. The upper probe may expose a regression.
-It imposes no upper bound on installations. A dash means no tool pin for that row.
+The table shows effective CI targets, not package installation requirements.
+Each Python row sets a NumPy floor candidate and a reference version. Tool
+versions inherit from `[reference_tools]` unless a Python row overrides them.
+Only the Linux boundary table lists additional fixed probes. A dash means
+there is no tool pin for that row.
 Counts use reference pins, three platforms and paired source and wheel runs.
 The proposed TensorFlow check stays outside these counts until verified.
 The two setup checks require a checkout and notebook collection differs by
@@ -73,19 +74,19 @@ installation. Compare matching test identities before interpreting count gaps.
 
 <!-- matrix:start -->
 
-| Python | Target | NumPy floor | NumPy ref | NumPy upper probe | pytest | Matplotlib | SciPy | scikit-learn |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 3.5 | Blocked runtime | — | 1.18.5 | — | — | — | — | — |
-| 3.6 | Blocked runtime | — | 1.19.5 | — | — | — | — | — |
-| 3.7 | Blocked runtime | — | 1.21.6 | — | — | — | — | — |
-| 3.8 | Full | 1.19.0 | 1.24.4 | 1.24.4 | 8.3.5 | 3.7.5 | 1.10.1 | 1.3.2 |
-| 3.9 | Full | 1.19.3 | 1.26.4 | 2.0.2 | 8.4.2 | 3.9.4 | 1.13.1 | 1.6.1 |
-| 3.10 | Full | 1.21.3 | 2.2.6 | 2.2.6 | 8.4.2 | 3.10.7 | 1.15.3 | 1.7.2 |
-| 3.11 | Full | 1.23.4 | 2.2.6 | 2.4.6 | 8.4.2 | 3.10.7 | 1.15.3 | 1.7.2 |
-| 3.12 | Full | 1.26.0 | 2.2.6 | 2.5.5 | 8.4.2 | 3.11.2 | 1.15.3 | 1.10.0 |
-| 3.13 | Full | 2.1.0 | 2.2.6 | 2.5.5 | 8.4.2 | 3.11.2 | 1.15.3 | 1.10.0 |
-| 3.14 | Full | 2.3.2 | 2.3.5 | 2.5.5 | 8.4.2 | 3.11.2 | 1.16.3 | 1.7.2 |
-| 3.15 | Full | 2.5.2 | 2.5.5 | 2.5.5 | 8.4.2 | 3.11.2 | 1.18.1 | 1.10.0 |
+| Python | Target | NumPy floor | NumPy ref | pytest | Matplotlib | SciPy | scikit-learn |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 3.5 | Blocked runtime | — | 1.18.5 | — | — | — | — |
+| 3.6 | Blocked runtime | — | 1.19.5 | — | — | — | — |
+| 3.7 | Blocked runtime | — | 1.21.6 | — | — | — | — |
+| 3.8 | Full | 1.19.0 | 1.24.4 | 8.3.5 | 3.7.5 | 1.10.1 | 1.3.2 |
+| 3.9 | Full | 1.19.3 | 1.26.4 | 8.4.2 | 3.9.4 | 1.13.1 | 1.6.1 |
+| 3.10 | Full | 1.21.3 | 2.2.6 | 8.4.2 | 3.10.7 | 1.15.3 | 1.7.2 |
+| 3.11 | Full | 1.23.4 | 2.2.6 | 8.4.2 | 3.10.7 | 1.15.3 | 1.7.2 |
+| 3.12 | Full | 1.26.0 | 2.2.6 | 8.4.2 | 3.11.2 | 1.15.3 | 1.10.0 |
+| 3.13 | Full | 2.1.0 | 2.2.6 | 8.4.2 | 3.11.2 | 1.15.3 | 1.10.0 |
+| 3.14 | Full | 2.3.2 | 2.3.5 | 8.4.2 | 3.11.2 | 1.16.3 | 1.7.2 |
+| 3.15 | Full | 2.5.2 | 2.5.5 | 8.4.2 | 3.11.2 | 1.18.1 | 1.10.0 |
 
 | Selection | Base Python versions | Jobs | Installations |
 | --- | --- | --- | --- |
@@ -123,7 +124,7 @@ interpreter availability and the pre-3.8 installation checker limitation.
 ## Choosing dependency versions
 
 `--selection` chooses the jobs. `--versions` controls dependency resolution
-for base jobs. The pilot uses the default reference strategy.
+for base jobs. The normal pilot uses reference versions.
 
 | Strategy | NumPy at runtime | Test tools for Basic and Full |
 | --- | --- | --- |
@@ -131,14 +132,31 @@ for base jobs. The pilot uses the default reference strategy.
 | minimum | Fixed NumPy floor candidate | Resolved by pip |
 | latest | Resolved by pip | Resolved by pip |
 
-The minimum strategy only probes the NumPy floor. Testing the lowest versions
-of other dependencies is still pending. Latest can change between runs.
-A reference run can also vary because transitive dependencies are unpinned.
+### Which boundaries to test
 
-Boundary jobs keep their own NumPy target and reference tool pins under
-every strategy. An upper probe tests a specific version and does not cap
-pip resolution. Platform constraints apply throughout. The runner preserves
-the runtime NumPy version when adding test tools.
+- Runtime dependencies get a floor check. Today only NumPy is mandatory.
+  Validate the declared floor with the oldest supported Python in a Runtime
+  job. Per-interpreter floors are candidates for targeted investigation.
+  A Full job with minimum NumPy can fail because optional tools require
+  newer NumPy, even when the Runtime job succeeds.
+- Use Basic and Full to exercise absence and presence of optional packages.
+  Add fixed probes for compatibility transitions or reproducible regressions.
+  Record the reason in the boundary row. These pins never set package limits.
+- Use reference jobs for change review. The shared pins cover selected
+  direct dependencies. Transitive packages and unpinned plugins may change.
+  Compare the generated table before committing a shared default change.
+- Use latest for dependency discovery. In a fresh environment pip first
+  resolves the runtime, then adds the requested tools keeping NumPy fixed.
+  No reference tool pins apply to base jobs. Platform rules still apply.
+  Inspect the actual inventories before attributing a failure to one package.
+- Keep documentation and build tools in their own checks. Review declared
+  lower bounds for extras separately. CI does not certify every combination
+  of historic tool versions.
+
+PR and All retain fixed boundary rows under every strategy. Use Pilot for
+a single Full target without those extra rows. To investigate an unexpected
+failure, rerun the same revision and filter with reference versions first.
+Do not apply the temporary pytest constraint to the discovery run.
 
 Compare plans without installing packages.
 
@@ -165,6 +183,15 @@ Check the destination before pushing. Use the Actions page to rerun a commit.
     git remote get-url --push origin
     git push origin HEAD:refs/heads/ci/pilot-run
 
+For a separate latest-dependency run on the same commit, preview the plan
+then push to the discovery branch. Both test jobs and the planner use the
+same strategy. A discovery failure stays visible in its own workflow run.
+There is no scheduled trigger in the fork. A repeat push of an unchanged
+branch does not start a new run. Use Re-run all jobs instead.
+
+    py -3.13 ci\matrix.py --selection pilot --versions latest --format json
+    git push origin HEAD:refs/heads/ci/pilot-latest
+
 Infrastructure checks, matrix selection and the distribution build run
 independently. Source needs only the matrix. Wheel also needs the built
 distribution and verifies its SHA-256. Download the source and wheel reports
@@ -180,7 +207,7 @@ run if packaging fails. Both test jobs try to upload reports after failures.
 
 ```mermaid
 flowchart TD
-    push[Push to ci/pilot-run] --> select
+    push[Reference or latest pilot push] --> select
     push --> infrastructure[Infrastructure checks]
     push --> sdist
     subgraph plan[Select compatibility targets]
