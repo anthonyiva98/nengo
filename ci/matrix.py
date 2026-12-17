@@ -146,12 +146,14 @@ def plan(data, selection, strategy="reference"):
         rows = [
             r
             for r in plan(data, "all", strategy)
-            if r["os"] == "linux"
-            and r["python"] == data["reference"]
+            if r["python"] == data["reference"]
             and r["profile"] == "full"
             and r["reason"] == "base"
         ]
-        require(len(rows) == 1, "Expected one Linux reference job")
+        require(
+            [row["os"] for row in rows] == data["platforms"],
+            "Expected one reference target per platform",
+        )
         return rows
     if selection == "experimental":
         return [
@@ -262,9 +264,11 @@ def summary(data):
         )
     ]
     counts = []
-    for name in ("quick", "pr", "all"):
+    for name in ("pilot", "quick", "pr", "all"):
         total = len(plan(data, name))
-        versions = data["python"] if name == "all" else data[name]
+        versions = {"pilot": [data["reference"]], "all": data["python"]}.get(
+            name, data.get(name)
+        )
         counts.append([name, ", ".join(versions), total, 2 * total])
     sections.append(
         table(["Selection", "Base Python versions", "Jobs", "Installations"], counts)

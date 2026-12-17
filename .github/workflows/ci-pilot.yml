@@ -38,7 +38,12 @@ jobs:
       - name: Export pilot targets as JSON
         id: plan
         run: |
-          rows=$(python ci/matrix.py --selection pilot --versions "$CI_VERSIONS" --format json)
+          # Isolate dependency discovery from the cross-platform reference check.
+          args=(--selection pilot --versions "$CI_VERSIONS" --format json)
+          if [[ "$CI_VERSIONS" == latest ]]; then
+            args+=(--os linux)
+          fi
+          rows=$(python ci/matrix.py "${args[@]}")
           echo "matrix=$rows" >> "$GITHUB_OUTPUT"
 
   infrastructure:
@@ -92,7 +97,8 @@ jobs:
   source:
     needs: plan
     name: Test editable source / ${{ matrix.job }}
-    runs-on: ubuntu-latest
+    runs-on: &test_runner >-
+      ${{ fromJSON('{"linux":"ubuntu-latest","windows":"windows-latest","macos":"macos-latest"}')[matrix.os] }}
     timeout-minutes: 30
     # Expand the plan first. Each row supplies matrix.job and matrix.python.
     strategy: &test_strategy
@@ -110,6 +116,8 @@ jobs:
           # Keep the modern launcher on PATH when the target uses older Python.
           update-environment: false
       - name: Validate source
+        # Use Git Bash on Windows for the same quoting and line continuations.
+        shell: bash
         env:
           TARGET: ${{ steps.target.outputs.python-path }}
           JOB_ID: ${{ matrix.job }}
@@ -129,7 +137,7 @@ jobs:
   wheel:
     needs: [plan, build]
     name: Test installed wheel / ${{ matrix.job }}
-    runs-on: ubuntu-latest
+    runs-on: *test_runner
     timeout-minutes: 30
     # Reuse the entire strategy, including the lookup of needs.plan.outputs.matrix.
     strategy: *test_strategy
@@ -143,6 +151,7 @@ jobs:
           name: distributions
           path: dist
       - name: Validate wheel
+        shell: bash
         env:
           TARGET: ${{ steps.target.outputs.python-path }}
           JOB_ID: ${{ matrix.job }}

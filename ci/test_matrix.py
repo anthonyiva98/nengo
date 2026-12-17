@@ -37,12 +37,14 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(self.data["python"]["3.8"]["pytest"], "8.3.5")
 
     def test_discovery(self):
-        (latest,) = matrix.plan(self.data, "pilot", "latest")
-        (reference,) = matrix.plan(self.data, "pilot")
-        self.assertEqual(latest["pins"], {})
-        self.assertNotEqual(latest["job"], reference["job"])
-        self.assertEqual(latest["python"], reference["python"])
-        self.assertEqual(set(reference["pins"]), {"numpy", *matrix.TOOLS})
+        latest = matrix.plan(self.data, "pilot", "latest")
+        reference = matrix.plan(self.data, "pilot")
+        for discovery, base in zip(latest, reference, strict=True):
+            self.assertEqual(discovery["pins"], {})
+            self.assertNotEqual(discovery["job"], base["job"])
+            self.assertEqual(discovery["python"], base["python"])
+            self.assertEqual(discovery["os"], base["os"])
+            self.assertTrue({"numpy", *matrix.TOOLS} <= base["pins"].keys())
 
     def test_boundary_below_floor(self):
         raw = (matrix.CI / "matrix.toml").read_text(encoding="utf-8")
@@ -62,11 +64,23 @@ class MatrixTests(unittest.TestCase):
     def test_pilot(self):
         for py in self.data["python"]:
             self.data["reference"] = py
-            (row,) = matrix.plan(self.data, "pilot")
-            self.assertEqual(
-                (row["os"], row["python"], row["profile"]), ("linux", py, "full")
-            )
-            self.assertIn(row, matrix.plan(self.data, "all"))
+            rows = matrix.plan(self.data, "pilot")
+            self.assertEqual([r["os"] for r in rows], self.data["platforms"])
+            for row in rows:
+                self.assertEqual((row["python"], row["profile"]), (py, "full"))
+                self.assertIn(row, matrix.plan(self.data, "all"))
+
+    def test_pilot_host_filter(self):
+        for platform, system in [
+            ("win32", "windows"),
+            ("darwin", "macos"),
+            ("linux", "linux"),
+        ]:
+            with patch.object(sys, "platform", platform), patch.object(
+                sys, "argv", ["run.py", "--selection", "pilot", "--dry-run"]
+            ), patch("sys.stdout", new_callable=io.StringIO) as output:
+                runner.main()
+                self.assertEqual(ast.literal_eval(output.getvalue())["os"], system)
 
     def test_job_roundtrip(self):
         # Every ID emitted for a hosted job must resolve to that same row locally.
@@ -80,6 +94,8 @@ class MatrixTests(unittest.TestCase):
                     }[row["os"]]
                     argv = [
                         "run.py",
+                        "--selection",
+                        selection,
                         "--job",
                         row["job"],
                         "--versions",

@@ -90,6 +90,7 @@ installation. Compare matching test identities before interpreting count gaps.
 
 | Selection | Base Python versions | Jobs | Installations |
 | --- | --- | --- | --- |
+| pilot | 3.13 | 3 | 6 |
 | quick | 3.8, 3.13, 3.15 | 10 | 20 |
 | pr | 3.8, 3.10, 3.11, 3.13, 3.14, 3.15 | 24 | 48 |
 | all | 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15 | 30 | 60 |
@@ -154,7 +155,7 @@ for base jobs. The normal pilot uses reference versions.
   of historic tool versions.
 
 PR and All retain fixed boundary rows under every strategy. Use Pilot for
-a single Full target without those extra rows. To investigate an unexpected
+one Full target per platform without extra boundary rows. To investigate an unexpected
 failure, rerun the same revision and filter with reference versions first.
 Do not apply the temporary pytest constraint to the discovery run.
 
@@ -171,7 +172,15 @@ from any OS with the following command.
 
     py -3.13 ci\matrix.py --selection pilot --format json
 
-The pilot takes the Linux Full row for the reference Python from matrix.toml.
+The reference pilot selects one Full row per configured platform for the
+reference Python. Hosted validation maps Linux, Windows and macOS to
+ubuntu-latest, windows-latest and macos-latest respectively. Each runs
+source and wheel separately. The same pure Python wheel is built once on
+Ubuntu. Revisit this assumption if native extensions are introduced.
+Local execution filters the preview to your host OS.
+
+    py -3.13 ci\run.py --selection pilot --dry-run
+
 Changing the reference updates the target automatically. The launcher stays
 on Python 3.13. Review runner availability before changing the target.
 The shared pytest filter exercises a small subset of the suite.
@@ -183,13 +192,13 @@ Check the destination before pushing. Use the Actions page to rerun a commit.
     git remote get-url --push origin
     git push origin HEAD:refs/heads/ci/pilot-run
 
-For a separate latest-dependency run on the same commit, preview the plan
+For a separate Linux-only latest-dependency run, preview the plan
 then push to the discovery branch. Both test jobs and the planner use the
 same strategy. A discovery failure stays visible in its own workflow run.
 There is no scheduled trigger in the fork. A repeat push of an unchanged
 branch does not start a new run. Use Re-run all jobs instead.
 
-    py -3.13 ci\matrix.py --selection pilot --versions latest --format json
+    py -3.13 ci\matrix.py --selection pilot --versions latest --os linux --format json
     git push origin HEAD:refs/heads/ci/pilot-latest
 
 Infrastructure checks, matrix selection and the distribution build run
