@@ -4,6 +4,15 @@
 requires = ["setuptools", "wheel"]
 build-backend = "setuptools.build_meta"
 
+[dependency-groups]
+basic = [
+    "pytest>=3.9.1",
+    "pytest-allclose",
+    "pytest-rng",
+    "pytest-plt",
+    "matplotlib>=1.4",
+]
+
 [tool.black]
 target-version = ['py38']
 force_exclude = '''

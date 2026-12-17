@@ -1,0 +1,10 @@
+{% extends "templates/pyproject.toml.template" %}
+{% block build_system %}
+{{ super() }}
+[dependency-groups]
+basic = [
+    {% for requirement in ci_basic %}
+    {{ requirement | tojson | replace('\\u003e', '>') | replace('\\u003c', '<') }},
+    {% endfor %}
+]
+{% endblock %}

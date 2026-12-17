@@ -1,0 +1,122 @@
+# Targets from the December 2026 compatibility survey. Verify before promotion.
+platforms = ["linux", "windows", "macos"]
+quick = ["3.8", "3.13", "3.15"]
+pr = ["3.8", "3.10", "3.11", "3.13", "3.14", "3.15"]
+reference = "3.13"
+
+# Outside the current Requires-Python range. Runtime research only.
+[experimental]
+"3.5" = "1.18.5"
+"3.6" = "1.19.5"
+"3.7" = "1.21.6"
+
+[python."3.8"]
+minimum = "1.19.0"
+known = "1.24.4"
+numpy = "1.24.4"
+scipy = "1.10.1"
+scikit-learn = "1.3.2"
+matplotlib = "3.7.5"
+pytest = "8.3.5"
+
+[python."3.9"]
+minimum = "1.19.3"
+known = "2.0.2"
+numpy = "1.26.4"
+scipy = "1.13.1"
+scikit-learn = "1.6.1"
+matplotlib = "3.9.4"
+pytest = "8.4.2"
+
+[python."3.10"]
+minimum = "1.21.3"
+known = "2.2.6"
+numpy = "2.2.6"
+scipy = "1.15.3"
+scikit-learn = "1.7.2"
+matplotlib = "3.10.7"
+pytest = "8.4.2"
+
+[python."3.11"]
+minimum = "1.23.4"
+known = "2.4.6"
+numpy = "2.2.6"
+scipy = "1.15.3"
+scikit-learn = "1.7.2"
+matplotlib = "3.10.7"
+pytest = "8.4.2"
+
+[python."3.12"]
+minimum = "1.26.0"
+known = "2.5.5"
+numpy = "2.2.6"
+scipy = "1.15.3"
+scikit-learn = "1.10.0"
+matplotlib = "3.11.2"
+pytest = "8.4.2"
+
+[python."3.13"]
+minimum = "2.1.0"
+known = "2.5.5"
+numpy = "2.2.6"
+scipy = "1.15.3"
+scikit-learn = "1.10.0"
+matplotlib = "3.11.2"
+pytest = "8.4.2"
+
+[python."3.14"]
+minimum = "2.3.2"
+known = "2.5.5"
+numpy = "2.3.5"
+scipy = "1.16.3"
+scikit-learn = "1.7.2"
+matplotlib = "3.11.2"
+pytest = "8.4.2"
+
+[python."3.15"]
+minimum = "2.5.2"
+known = "2.5.5"
+numpy = "2.5.5"
+scipy = "1.18.1"
+scikit-learn = "1.10.0"
+matplotlib = "3.11.2"
+pytest = "8.4.2"
+
+# Linux probes supplement the full jobs. "known" always means a fixed pin.
+[[boundary]]
+python = "3.8"
+numpy = "minimum"
+profile = "runtime"
+reason = "NumPy floor"
+
+[[boundary]]
+python = "3.9"
+numpy = "2.0.2"
+profile = "basic"
+reason = "NumPy 2 transition"
+
+[[boundary]]
+python = "3.11"
+numpy = "known"
+profile = "basic"
+reason = "Upper boundary"
+
+[[boundary]]
+python = "3.13"
+numpy = "minimum"
+profile = "basic"
+reason = "Reference interpreter floor"
+
+[[boundary]]
+python = "3.13"
+numpy = "known"
+profile = "basic"
+reason = "Synapse regression"
+
+[[constraint]]
+python = "3.8"
+os = "windows"
+profile = "full"
+package = "pywinpty"
+version = "2.0.13"
+reason = "Windows wheel availability"

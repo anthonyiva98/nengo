@@ -1,0 +1,2 @@
+# Temporary workaround for the pytest hook incompatibility at 440db63
+pytest<9

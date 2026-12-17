@@ -24,6 +24,14 @@ manifest_in:
     - nengo *.txt
     - nengo *.npz
 
+# The Basic CI group shares these requirements with the published extras.
+ci_basic:
+  - &pytest pytest>=3.9.1
+  - &allclose pytest-allclose
+  - &rng pytest-rng
+  - &plt pytest-plt
+  - &mpl matplotlib>=1.4
+
 setup_py:
   package_data:
     nengo:
@@ -40,8 +48,8 @@ setup_py:
     - numpy>=1.19
   docs_req:
     - sphinx>=1.8
-    - jupyter
-    - matplotlib>=1.4
+    - &jupyter jupyter
+    - *mpl
     - nbsphinx
     - numpydoc>=0.6
     - nengo_sphinx_theme>=1.2.0
@@ -49,12 +57,12 @@ setup_py:
     - scipy>=0.13
     - scikit-learn
   tests_req:
-    - jupyter
-    - matplotlib>=1.4
-    - pytest>=3.9.1
-    - pytest-allclose
-    - pytest-plt
-    - pytest-rng
+    - *jupyter
+    - *mpl
+    - *pytest
+    - *allclose
+    - *plt
+    - *rng
   classifiers:
     - "Development Status :: 5 - Production/Stable"
     - "Framework :: Nengo"
@@ -230,4 +238,3 @@ version_py:
   minor: 1
   patch: 1
   release: false
-

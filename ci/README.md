@@ -1,0 +1,207 @@
+# Nengo Core compatibility checks
+
+Run from the repository root in Windows Command Prompt with Git and Python 3.13
+on PATH. The launcher needs Python 3.11 or later. On macOS and Linux replace
+`py -3.13` with `python3.13`. Preview requires only the launcher. Execution
+also needs pip, venv, package access and each target interpreter installed.
+
+## Developer actions
+
+1. For an ordinary code change, run the focused checks below. Reproduce a
+   failure with the same Python, NumPy, profile and installation mode. Remove
+   the pytest filter to exercise the default suite.
+2. For a compatibility change, edit **ci/matrix.toml**. Add candidates with
+   evidence for the intended OS and architecture. Review Quick and PR membership,
+   boundary checks, and any platform constraint with its removal condition.
+   Review the generated diff before describing a target as supported.
+3. Regenerate and check the tables from the repository root. Only the marked
+   region below is generated. The check exits nonzero on drift and never writes.
+   Include both the TOML and README in the same change. No bot commits are needed.
+
+       py -3.13 ci\matrix.py --update-docs
+       py -3.13 ci\matrix.py --check-docs
+       py -3.13 ci\matrix.py --selection pr
+       py -3.13 -m unittest discover -s ci -p "test_matrix.py"
+       git diff -- ci/matrix.toml ci/README.md
+
+4. For a change to package requirements, edit **.nengobones.yml**. Keep
+   ci_basic flat. Its YAML anchors feed the published extras. Use the existing
+   NengoBones tooling environment to regenerate affected files and run
+   `bones check --verbose`. Review .templates/pyproject.toml.template when
+   changing the rendering. Commit inputs and generated outputs together.
+   Keep NengoBones outside the test environments.
+5. Before opening a PR, stage new files explicitly, review `git diff --cached`
+   and run `git diff --cached --check`. Exclude virtual environments, local
+   nengorc files, logs and build leftovers. Report the modes, actual versions,
+   warnings, skips and failures. Documentation drift belongs in a separate
+   static check when hosted CI is connected.
+
+## Compatibility targets
+
+These are research candidates. Known high is the recorded upper observation,
+not a maximum requirement. A dash means no tool pin for that row.
+Counts use reference pins, three platforms and paired source and wheel runs.
+The proposed TensorFlow check stays outside these counts until verified.
+The two setup checks require a checkout and notebook collection differs by
+installation. Compare matching test identities before interpreting count gaps.
+
+<!-- matrix:start -->
+
+| Python | Target | NumPy floor | NumPy ref | Known high | pytest | Matplotlib | SciPy | scikit-learn |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 3.5 | Blocked runtime | — | 1.18.5 | — | — | — | — | — |
+| 3.6 | Blocked runtime | — | 1.19.5 | — | — | — | — | — |
+| 3.7 | Blocked runtime | — | 1.21.6 | — | — | — | — | — |
+| 3.8 | Full | 1.19.0 | 1.24.4 | 1.24.4 | 8.3.5 | 3.7.5 | 1.10.1 | 1.3.2 |
+| 3.9 | Full | 1.19.3 | 1.26.4 | 2.0.2 | 8.4.2 | 3.9.4 | 1.13.1 | 1.6.1 |
+| 3.10 | Full | 1.21.3 | 2.2.6 | 2.2.6 | 8.4.2 | 3.10.7 | 1.15.3 | 1.7.2 |
+| 3.11 | Full | 1.23.4 | 2.2.6 | 2.4.6 | 8.4.2 | 3.10.7 | 1.15.3 | 1.7.2 |
+| 3.12 | Full | 1.26.0 | 2.2.6 | 2.5.5 | 8.4.2 | 3.11.2 | 1.15.3 | 1.10.0 |
+| 3.13 | Full | 2.1.0 | 2.2.6 | 2.5.5 | 8.4.2 | 3.11.2 | 1.15.3 | 1.10.0 |
+| 3.14 | Full | 2.3.2 | 2.3.5 | 2.5.5 | 8.4.2 | 3.11.2 | 1.16.3 | 1.7.2 |
+| 3.15 | Full | 2.5.2 | 2.5.5 | 2.5.5 | 8.4.2 | 3.11.2 | 1.18.1 | 1.10.0 |
+
+| Selection | Base Python versions | Jobs | Installations |
+| --- | --- | --- | --- |
+| quick | 3.8, 3.13, 3.15 | 10 | 20 |
+| pr | 3.8, 3.10, 3.11, 3.13, 3.14, 3.15 | 24 | 48 |
+| all | 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15 | 30 | 60 |
+
+| Linux check | Python | Profile | NumPy |
+| --- | --- | --- | --- |
+| Optional dependency fallback | 3.13 | basic | 2.2.6 |
+| NumPy floor | 3.8 | runtime | 1.19.0 |
+| NumPy 2 transition | 3.9 | basic | 2.0.2 |
+| Upper boundary | 3.11 | basic | 2.4.6 |
+| Reference interpreter floor | 3.13 | basic | 2.1.0 |
+| Synapse regression | 3.13 | basic | 2.5.5 |
+
+<!-- matrix:end -->
+
+## Preview without installing
+
+    py -3.13 ci\matrix.py --selection quick
+    py -3.13 ci\matrix.py --selection pr --os windows
+    py -3.13 ci\matrix.py --selection all --versions latest --format json
+    py -3.13 ci\matrix.py --selection experimental
+    py -3.13 ci\local.py --selection quick --dry-run
+
+Quick is for manual development. PR samples lifecycle boundaries. All covers
+every regular target for release checks (reference) or monthly discovery
+(latest). JSON contains an include array for future hosted orchestration.
+Preview includes other operating systems. Local execution uses only this OS.
+Experimental interpreters are blocked by package metadata and appear only in
+human previews. Evaluate them with NumPy alone after resolving metadata,
+interpreter availability and the pre-3.8 installation checker limitation.
+
+## Run one matrix target locally or on a hosted runner
+
+Use the same launcher in both environments. Copy the job ID from the preview
+or the JSON include entry. Run it on the matching OS.
+
+    py -3.13 ci\matrix.py --selection quick --os windows
+    py -3.13 ci\local.py --job windows-py3.13-full-np2.2.6-reference --dry-run
+    py -3.13 ci\local.py --job windows-py3.13-full-np2.2.6-reference -- -q -k "test_node and test_len"
+
+Job IDs are independent of ordering. The default lookup searches all regular
+targets. Add --selection quick or --selection pr to require membership.
+Use the same --versions strategy as the preview. A pinned suffix distinguishes
+boundary tests that keep reference tool pins. Each job runs both installation
+methods unless --install source or --install wheel is specified.
+
+Pass --target-python with an executable path to override automatic discovery.
+This checks the interpreter version even during preview and requires a single
+target Python version. The launcher still handles the build. The runner checks
+each created environment before installing Nengo.
+
+In summary.json each job records its target, installation mode and reproduction
+command. After environment creation it also records the actual interpreter path,
+version, OS and architecture. Replay on the same revision and OS. The command
+uses automatic interpreter discovery. Supply --target-python when needed and
+adjust any external wheel or constraints paths. Compare dependency inventories
+when reproducing failures involving unpinned packages.
+
+## Run locally
+
+    py -3.13 ci\local.py --python 3.13
+    py -3.13 ci\local.py --python 3.8 --numpy 1.19.5
+    py -3.13 ci\local.py --profile basic -- -q -k "test_node and test_len"
+    py -3.13 ci\local.py --profile full -- -q -k "test_node and test_len"
+    py -3.13 ci\local.py --selection quick -- -q -k "test_node and test_len"
+
+A single invocation defaults to the launcher version, runtime and both modes.
+Use --install source or --install wheel to isolate a mode. A selection owns
+Python, profile and NumPy. Use --python, --profile and --numpy only for
+individual jobs. Arguments after -- go to pytest where applicable. Relative
+test outputs are temporary. Use a different absolute report path for each run.
+
+- Runtime always runs first in each environment. It checks Python, import
+  origin, NumPy, dependency isolation and the 100-step simulation.
+- Basic adds pytest, its fixture plugins and Matplotlib. Jupyter, IPython,
+  SciPy and scikit-learn must be absent. Full installs tests and optional
+  extras without requesting docs. Neither profile enables slow or SPA by default.
+- Reference pins selected direct dependencies. Minimum selects the NumPy
+  floor. Latest resolves available packages. In minimum and latest, tools float.
+  For the known pytest plugin issue, add --constraints ci/pilot-constraints.txt
+  before -- if needed. Targeted boundary rows always keep their explicit pins.
+  Platform rules apply in every strategy. Incompatible requirements fail
+  installation. The first NumPy resolution remains pinned during test setup.
+- Local validation snapshots current contents of Git-tracked files, including
+  unstaged edits and staged additions. Stage new source files before testing.
+  The launcher and matrix run directly from ci/. New scripts can be tried
+  before staging. The build uses the launcher once per invocation. The runner
+  checks the wheel hash before each installation. To test an existing artifact
+  pass --wheel PATH --sha256 EXPECTED_DIGEST from the corresponding build.
+- A failed wheel build leaves source validation available. Jobs use fresh
+  virtual environments and continue after command failures. Any failed mode
+  gives a nonzero final exit status. Temporary distributions and environments
+  are removed on exit. This pilot does not publish or change hosted CI.
+
+## Timing and reports
+
+Run the focused Windows matrix in Command Prompt without redirecting stdout.
+
+    py -3.13 ci\local.py --selection quick -- -q -k "test_node and test_len"
+    echo %ERRORLEVEL%
+
+The console prints the report path, local timestamps with UTC offset, stage
+progress and elapsed seconds. Full subprocess output goes to disk. A long
+install may be quiet until the stage ends. To watch one stage in another
+PowerShell window, substitute the printed path and current job directory.
+
+    Get-Content -LiteralPath '.ci-reports\RUN\00-py3.8-full-wheel\run.log' -Tail 15 -Wait
+
+Each run creates a unique UTC-named folder in .ci-reports (ignored by Git).
+Use --reports PATH before -- to choose a different parent. Dry runs write nothing.
+Keep the summary and failing job logs when diagnosing a run. Review logs before
+sharing as they can contain local paths, pip output and test data.
+
+- summary.txt lists wall time, outcomes and cumulative stage durations sorted
+  from longest to shortest. Setup, subprocess startup and cleanup are included.
+  For comparisons use the same Python builds, pins and filters and distinguish
+  cold and warm caches. This measures CI, not simulation performance.
+- summary.json checkpoints every stage, including timestamps, elapsed seconds,
+  failure stage, command exit codes on failure, selected pins, revision when
+  available, wheel hash and pytest counts. Revision identifies HEAD only.
+  Local edits may be present. Clock adjustments do not affect elapsed seconds.
+- run.log in the run folder records shared build output. Each job has its own
+  run.log, runtime.txt and, after expansion, dependencies.txt and pytest.xml.
+  Runtime-only checks use unittest. Missing stages produce no corresponding files.
+  The runner owns pytest's JUnit path. Do not pass --junitxml manually.
+- Cleanup removes environments, never reports. Delete old run folders when
+  no longer needed. A normal Ctrl+C attempts to finalize an interrupted report.
+  A forced termination may leave the last JSON checkpoint marked running.
+
+After modifying reporting, run the offline checks from the repository root.
+
+    py -3.13 -m unittest discover -s ci -p "test_reporting.py"
+    py -3.13 -m unittest discover -s ci -p "test_matrix.py"
+
+### Reading progress
+
+Each start line shows its position in the plan. For example,
+`[step 8/54] [job 1/6 | stage 6/9] Starting test dependencies` means
+the first installation is on its sixth stage. Shared setup and final cleanup
+only show the overall step. Blocked or skipped stages leave gaps so the
+remaining numbers stay stable. Use the status summary for pass/fail counts.
+Step counts do not predict elapsed time. Use the timing breakdown for that.

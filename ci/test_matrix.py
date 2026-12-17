@@ -1,0 +1,199 @@
+"""Offline matrix and local orchestration regression checks."""
+
+import ast
+import io
+import sys
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import local
+import matrix
+
+
+class MatrixTests(unittest.TestCase):
+    def setUp(self):
+        self.data = matrix.load()
+
+    def test_counts(self):
+        for name, count in [("quick", 10), ("pr", 24), ("all", 30)]:
+            self.assertEqual(len(matrix.plan(self.data, name)), count)
+
+    def test_job_roundtrip(self):
+        for strategy in matrix.STRATEGIES:
+            for selection in ("quick", "pr", "all"):
+                for row in matrix.plan(self.data, selection, strategy):
+                    platform = {
+                        "windows": "win32",
+                        "macos": "darwin",
+                        "linux": "linux",
+                    }[row["os"]]
+                    argv = [
+                        "local.py",
+                        "--job",
+                        row["job"],
+                        "--versions",
+                        strategy,
+                        "--dry-run",
+                    ]
+                    with patch.object(sys, "platform", platform), patch.object(
+                        sys, "argv", argv
+                    ), patch("sys.stdout", new_callable=io.StringIO) as output:
+                        local.main()
+                        self.assertEqual(ast.literal_eval(output.getvalue()), row)
+
+    def test_invalid_job(self):
+        jobs = matrix.plan(self.data, "all")
+        windows = next(r["job"] for r in jobs if r["os"] == "windows")
+        linux = jobs[0]["job"]
+        for job, options, message in [
+            ("unknown", [], "Unknown job"),
+            (windows, [], "requires windows"),
+            (linux, ["--versions", "latest"], "Unknown job"),
+            (linux, ["--profile", "basic"], "individual target"),
+            (jobs[-1]["job"], ["--selection", "quick"], "Unknown job"),
+        ]:
+            with patch.object(sys, "platform", "linux"), patch.object(
+                sys, "argv", ["local.py", "--job", job, "--dry-run", *options]
+            ), patch("sys.stderr", new_callable=io.StringIO) as err:
+                with self.assertRaises(SystemExit) as caught:
+                    local.main()
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn(message, err.getvalue())
+
+    def test_interpreter(self):
+        version = "%d.%d" % sys.version_info[:2]
+        self.assertTrue(local.interpreter(sys.executable, version)["executable"])
+        with self.assertRaisesRegex(ValueError, "Expected Python"):
+            local.interpreter(sys.executable, "0.0")
+
+    def test_legacy(self):
+        for row in matrix.plan(self.data, "experimental"):
+            self.assertTrue(row["blocked"])
+            self.assertEqual(row["profile"], "runtime")
+            self.assertEqual(set(row["pins"]), {"numpy"})
+            with self.assertRaises(ValueError):
+                matrix.target(self.data, row["python"], "linux", "full")
+
+    def test_basic(self):
+        pins = matrix.target(self.data, "3.13", "windows", "basic")["pins"]
+        self.assertEqual(set(pins), {"pytest", "matplotlib", "numpy"})
+        self.assertEqual(pins["numpy"], "2.2.6")
+
+    def test_strategies(self):
+        target = (self.data, "3.13", "linux", "runtime")
+        self.assertEqual(matrix.target(*target, "latest")["pins"], {})
+        self.assertEqual(matrix.target(*target, "minimum")["pins"], {"numpy": "2.1.0"})
+        latest = matrix.plan(self.data, "pr", "latest")
+        self.assertTrue(any(r["pins"].get("numpy") == "2.5.5" for r in latest))
+
+    def test_windows_only(self):
+        for system in matrix.SYSTEMS:
+            for profile in matrix.PROFILES:
+                pins = matrix.target(self.data, "3.8", system, profile)["pins"]
+                self.assertEqual(
+                    "pywinpty" in pins, (system, profile) == ("windows", "full")
+                )
+
+    def test_conflict(self):
+        rule = self.data["constraint"][0]
+        self.data["constraint"].append(dict(rule, version="2.0.14"))
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            matrix.plan(self.data, "quick")
+
+    def test_duplicate(self):
+        self.data["boundary"].append(self.data["boundary"][0])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            matrix.plan(self.data, "pr")
+
+    def test_readme(self):
+        matrix.docs(self.data, False)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "README.md"
+            old = (
+                b"manual\r\n<!-- matrix:start -->\r\nold\r\n<!-- matrix:end -->\r\nkeep"
+            )
+            path.write_bytes(old)
+            with self.assertRaisesRegex(ValueError, "Stale"):
+                matrix.docs(self.data, False, path)
+            self.assertEqual(path.read_bytes(), old)
+            matrix.docs(self.data, True, path)
+            current = path.read_bytes()
+            self.assertTrue(current.startswith(b"manual\r\n"))
+            self.assertTrue(current.endswith(b"\r\nkeep"))
+            self.assertNotIn(b"\n", current.replace(b"\r\n", b""))
+            matrix.docs(self.data, False, path)
+            matrix.docs(self.data, True, path)
+            self.assertEqual(current, path.read_bytes())
+
+    @patch("sys.stdout", new_callable=io.StringIO)
+    @patch("sys.stderr", new_callable=io.StringIO)
+    def test_build_once_and_continue(self, stderr, stdout):
+        rows = matrix.plan(self.data, "quick")[:2]
+        args = SimpleNamespace(
+            versions="reference",
+            constraints=None,
+            pytest_args=[],
+            install="both",
+            wheel=None,
+            sha256=None,
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            local, "snapshot"
+        ), patch.object(local, "build") as build, patch.object(
+            local, "validate"
+        ) as validate:
+            wheel = Path(tmp) / "fake.whl"
+            wheel.write_bytes(b"test")
+            build.return_value = wheel
+            validate.side_effect = [
+                subprocess.CalledProcessError(1, "test"),
+                None,
+                None,
+                None,
+            ]
+            with self.assertRaises(SystemExit) as caught:
+                local.execute(
+                    Path(tmp), rows, args, local.Report(Path(tmp), local.ROOT)
+                )
+            self.assertEqual(caught.exception.code, 1)
+            self.assertIn("Failed modes", stderr.getvalue())
+            self.assertIn("source", stdout.getvalue())
+            build.assert_called_once()
+            self.assertEqual(
+                [call.args[2] for call in validate.call_args_list],
+                ["wheel", "source"] * 2,
+            )
+
+    @patch("sys.stdout", new_callable=io.StringIO)
+    @patch("sys.stderr", new_callable=io.StringIO)
+    def test_hash_mismatch(self, stderr, stdout):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            local, "snapshot"
+        ), patch.object(local, "validate") as validate:
+            root = Path(tmp)
+            path = root / "artifacts" / "fake.whl"
+            path.parent.mkdir()
+            path.write_bytes(b"wrong")
+            args = SimpleNamespace(
+                versions="reference",
+                constraints=None,
+                pytest_args=[],
+                install="both",
+                wheel=path,
+                sha256="0" * 64,
+            )
+            with self.assertRaises(SystemExit):
+                local.execute(
+                    root,
+                    matrix.plan(self.data, "quick")[:1],
+                    args,
+                    local.Report(root, local.ROOT),
+                )
+            validate.assert_called_once()
+            self.assertIn("SHA256 mismatch", stderr.getvalue())
+            self.assertIn("source", stdout.getvalue())
+            self.assertEqual(validate.call_args.args[2], "source")
