@@ -24,6 +24,31 @@ def identity(target):
     )
 
 
+def diagnostic(text, stage):
+    """Extract a bounded exception from the failed stage, never the whole log."""
+    section = text.rsplit("Starting " + stage + "\n", 1)[-1]
+    lines = section.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"^\[.*?\] .*(?:failed|interrupted) \(", line):
+            lines = lines[:i]
+            break
+    for i in reversed(range(len(lines))):
+        if re.match(r"^(?:[\w.]+(?:Error|Exception|Failure)|ERROR):", lines[i]):
+            excerpt = [lines[i]]
+            # Plugin validation errors can describe the bad signature on subsequent lines.
+            for more in lines[i + 1 : i + 4]:
+                if not more.startswith(("hookimpl definition:", "Argument(s) ")):
+                    break
+                excerpt.append(more)
+            message = "\n".join(excerpt)[:900]
+            if re.search(
+                r"(?i)://|password|token|secret|authorization|api[_-]?key", message
+            ):
+                return None
+            return message
+    return None
+
+
 def details(folder, job):
     """Read optional evidence without letting a missing log hide a failed job."""
     counts = job.get("pytest", {})
@@ -49,7 +74,10 @@ def details(folder, job):
     )
     if Path(job["label"]).name != job["label"] or job["label"] in ("..", ".", ""):
         raise ValueError("Invalid job directory")
-    inventory = folder / ("dependencies.txt" if counts else "runtime.txt")
+    # Pytest can fail during startup, before it writes any JUnit results.
+    inventory = folder / "dependencies.txt"
+    if not inventory.is_file():
+        inventory = folder / "runtime.txt"
     if inventory.is_file():
         result["pins"] = sorted(
             line
@@ -59,7 +87,16 @@ def details(folder, job):
     log = folder / "run.log"
     if log.is_file():
         # Older reports only record the deselected count in pytest's terminal output.
-        matches = re.findall(r"\b(\d+) deselected\b", log.read_text(errors="replace"))
+        text = log.read_text(encoding="utf-8", errors="replace")
+        if result["stage"]:
+            result["diagnostic"] = diagnostic(text, result["stage"])
+            if result["stage"] == "pytest" and not counts:
+                result["stage"] = (
+                    "pytest plugin loading"
+                    if "Error while loading plugin" in text
+                    else "pytest (no JUnit results)"
+                )
+        matches = re.findall(r"\b(\d+) deselected\b", text)
         if matches:
             result["deselected"] = int(matches[-1])
     xml = folder / "pytest.xml"
@@ -107,6 +144,7 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
     """Compare observed jobs with the plan, including jobs that produced no files."""
     errors, notes, rows, expected = [], [], {}, set()
     upstream = upstream or {}
+    run_errors = []
     if upstream.get("build") == "success" and not digest:
         errors.append("Build succeeded without a wheel checksum.")
     if plan is not None:
@@ -124,10 +162,13 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
                 expected.update(
                     (identity(t), m) for t in data["targets"] for m in modes
                 )
-            if data["status"] != "passed":
-                errors.append(
-                    f"{path.parent.name} ended {data['status']} at "
-                    + (data.get("failed_stage") or "installation checks")
+            if data["status"] != "passed" and (
+                data.get("failed_stage")
+                or all(job["status"] == "passed" for job in data["jobs"])
+            ):
+                run_errors.append(
+                    f"{path.parent.name} {data['status']} during "
+                    + (data.get("failed_stage") or "run setup or cleanup")
                 )
             for job in data["jobs"]:
                 key, mode = identity(job["target"]), job["mode"]
@@ -184,6 +225,7 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
     passed = sum(j["status"] == "passed" for j in jobs)
     ok = (
         not errors
+        and not run_errors
         and passed == len(expected)
         and all(v == "success" for v in upstream.values())
     )
@@ -193,7 +235,18 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
     return dict(
         pytest=dict(totals),
         simulations=sum(job.get("simulation") == "passed" for job in jobs),
-        status="passed" if ok else "incomplete or failed",
+        status=(
+            "passed"
+            if ok
+            else (
+                "failed"
+                if run_errors
+                or "failure" in upstream.values()
+                or any(j["status"] == "failed" for j in jobs)
+                else "incomplete"
+            )
+        ),
+        run_errors=run_errors,
         revision=revision,
         passed=passed,
         expected=len(expected),
@@ -213,7 +266,119 @@ def cell(value):
     )
 
 
+def failure_summary(report):
+    """Lead with actionable failures. Retain complete timings in combined.json."""
+    lines = [
+        (
+            "## Nengo CI — FAILED"
+            if report["status"] == "failed"
+            else "## Nengo CI — INCOMPLETE"
+        ),
+        "",
+        f"Commit `{cell(report['revision'] or 'unknown')[:12]}`",
+        "",
+    ]
+    groups, replay = {}, []
+    for key, pair in sorted(report["targets"].items()):
+        for mode in MODES:
+            if mode not in pair:
+                continue
+            job = pair[mode]
+            if job["status"] == "passed":
+                continue
+            stage = job.get("stage") or "unknown stage"
+            versions = [f"Python {job['python']}"] if job.get("python") else []
+            versions.extend(
+                p
+                for p in job.get("pins", [])
+                if p.startswith(("numpy==", "pytest==", "pluggy=="))
+            )
+            group = (
+                key,
+                job["status"],
+                stage,
+                job.get("diagnostic"),
+                tuple(versions),
+                tuple(job.get("failures", [])),
+            )
+            groups.setdefault(group, []).append(mode)
+            if job.get("reproduce"):
+                replay.extend(
+                    [
+                        f"**{cell(key)} / {mode}**",
+                        "",
+                        "    " + " ".join(str(job["reproduce"]).splitlines()),
+                        "",
+                    ]
+                )
+    for (key, status, stage, diagnostic, versions, failed), modes in groups.items():
+        lines.extend([f"### {cell(stage)} — {cell(status)} ({' + '.join(modes)})", ""])
+        if diagnostic:
+            lines.extend(["    " + line for line in diagnostic.splitlines()])
+            lines.append("")
+        if failed:
+            lines.extend(f"- `{cell(name)}`" for name in failed[:10])
+            if len(failed) > 10:
+                lines.append("See combined.json for all failures.")
+            lines.append("")
+        lines.extend([f"Target `{cell(key)}`", ""])
+        if versions:
+            lines.extend([" · ".join(cell(v) for v in versions), ""])
+        if status == "failed":
+            lines.extend(
+                [
+                    "See `run.log` in the affected installation report for the full error.",
+                    "",
+                ]
+            )
+    for job, status in report["upstream"].items():
+        if status != "success" and (
+            job not in MODES
+            or not any(
+                pair.get(job, {}).get("status") != "passed"
+                for pair in report["targets"].values()
+            )
+        ):
+            lines.append(
+                f"- **{cell(job)}** {cell(status)} — inspect the GitHub job log."
+            )
+    for issue in report["errors"]:
+        lines.append(f"- **Report error** `{cell(issue)}`")
+    for issue in report["run_errors"]:
+        lines.append(f"- **Run error** `{cell(issue)}`")
+    if replay:
+        lines.extend(
+            [
+                "",
+                "### Reproduce affected checks",
+                "",
+                "Use the same OS and commit. Latest resolves packages again, so check versions against dependencies.txt.",
+                "Extract the distributions artifact into `dist/` for commands using `--wheel`.",
+                "",
+                *replay,
+            ]
+        )
+    return "\n".join(lines) + "\n"
+
+
+def exit_code(report, hosted):
+    """Upstream jobs own validation failures. The summary job owns reporting failures."""
+    if hosted and "failure" in report["upstream"].values():
+        return int(
+            bool(report["errors"])
+            or report["upstream"].get("download", "success") != "success"
+            or any(
+                job["status"] == "missing"
+                for pair in report["targets"].values()
+                for job in pair.values()
+            )
+        )
+    return int(report["status"] != "passed")
+
+
 def render(report):
+    if report["status"] != "passed":
+        return failure_summary(report)
     lines = [
         f"## Nengo CI — {report['status'].upper()}",
         "",
@@ -237,8 +402,6 @@ def render(report):
             ),
             "",
         ]
-    for issue in report["errors"]:
-        lines.append(f"- **Report error** `{cell(issue)}`")
     lines += [
         "",
         "| Target | Install | Result | Python | NumPy | Simulation | pytest | Runner time |",
@@ -311,15 +474,6 @@ def render(report):
         "Installation times exclude shared build, snapshot, hosted setup and uploads.",
         "",
     ]
-    for key, pair in report["targets"].items():
-        for mode, job in pair.items():
-            failed = job.get("failures", [])
-            if failed:
-                lines += [f"**Failed tests · {cell(key)} / {mode}**", ""] + [
-                    f"- `{cell(n)}`" for n in failed[:10]
-                ]
-                if len(failed) > 10:
-                    lines.append("See JSON for the remaining failures.")
     if report["observations"]:
         lines += ["", "### Differences to investigate", ""] + [
             f"- {cell(n)}" for n in report["observations"]
@@ -387,7 +541,7 @@ def main():
                 + "\nDownload the combined report for details.\n"
             )
     print("CI summary:", report["status"], args.output)
-    return int(report["status"] != "passed")
+    return exit_code(report, args.github)
 
 
 if __name__ == "__main__":

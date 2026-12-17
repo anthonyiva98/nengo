@@ -158,12 +158,41 @@ class AggregateTests(unittest.TestCase):
             ],
         ):
             with patch("builtins.print"):
-                self.assertEqual(aggregate.main(), 1)
+                self.assertEqual(aggregate.main(), 0)
         text = page.read_text(encoding="utf-8")
         self.assertEqual(text, (out / "combined.md").read_text(encoding="utf-8"))
         self.assertIn("suite.broken", text)
-        self.assertIn("failed · pytest", text)
+        self.assertIn("pytest — failed", text)
+        self.assertNotIn("Runtime simulations", text)
+        self.assertNotIn("Selected stage times", text)
+        self.assertNotIn("Report error", text)
+        self.assertEqual(aggregate.exit_code(aggregate.collect(self.root), False), 1)
         self.assertEqual(json.loads((out / "combined.json").read_text())["passed"], 1)
+
+    def test_shared_plugin_error(self):
+        for mode in aggregate.MODES:
+            folder = self.write(mode, "failed")
+            (folder / "pytest.xml").unlink()
+            (folder / "dependencies.txt").write_text("pytest==9.1.0\npluggy==1.6.0\n")
+            path = folder.parent / "summary.json"
+            data = json.loads(path.read_text())
+            del data["jobs"][0]["pytest"]
+            path.write_text(json.dumps(data))
+            (folder / "run.log").write_text(
+                'Error while loading plugin "example".\npluggy.PluginValidationError: bad signature\n'
+            )
+        md = aggregate.render(aggregate.collect(self.root))
+        self.assertEqual(md.count("bad signature"), 1)
+        self.assertIn("pytest plugin loading", md)
+        self.assertIn("pytest==9.1.0", md)
+        self.assertIn("source + wheel", md)
+
+    def test_missing_artifacts_fail_reporting(self):
+        report = aggregate.collect(self.root, self.plan, dict(source="failure"))
+        self.assertEqual(aggregate.exit_code(report, True), 1)
+
+    def test_sensitive_exception(self):
+        self.assertIsNone(aggregate.diagnostic("ValueError: token=private", "pytest"))
 
     def test_failed_infrastructure(self):
         self.write("source")

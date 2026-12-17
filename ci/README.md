@@ -330,6 +330,13 @@ The `combined-report-<attempt>` artifact contains `combined.md` and
 `combined.json` for seven days. The JSON includes per-installation timings,
 pytest counts, recorded test IDs, pinned packages and replay commands.
 
+Failed runs show the affected targets, failed stage, available exception
+or test names and replay commands. Timing data remains in combined.json.
+The summary job succeeds when it correctly reports upstream failures.
+Validation jobs still fail the workflow. Missing or invalid evidence can
+fail the summary job itself. Local aggregation retains a nonzero exit
+for failed validation.
+
 The summary runs after failures unless cancelled. Missing, blocked, duplicate
 or unreadable reports and unsuccessful upstream jobs prevent a passing result.
 It checks both installation modes against the plan and compares reported wheel
