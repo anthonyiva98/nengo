@@ -172,6 +172,61 @@ from the run page within seven days. If setup failed before a report was
 created, inspect the failed step log. No publishing or deployment is involved.
 The fork guard and trigger are temporary. Review both before upstream use.
 
+### How the pilot passes data between jobs
+
+The push starts three independent jobs. The CI script checks contribute
+to the overall result but do not gate the Nengo tests. Source can still
+run if packaging fails. Both test jobs try to upload reports after failures.
+
+```mermaid
+flowchart TD
+    push[Push to ci/pilot-run] --> select
+    push --> infrastructure[Infrastructure checks]
+    push --> sdist
+    subgraph plan[Select compatibility targets]
+        config[matrix.toml] --> select[matrix.py --selection pilot]
+        select --> rows[Export JSON include array]
+    end
+    subgraph build[Build distributions]
+        sdist[Build sdist] --> wheel[Build wheel from sdist]
+        wheel --> hash[Export wheel SHA-256]
+        wheel --> upload[Upload both distributions]
+    end
+    rows -->|Expand each row| source[Source job per target]
+    rows -->|Expand each row| installed[Wheel job per target]
+    hash -->|Job output| installed
+    upload -->|Download artifact| installed
+    source --> editable[Run editable install checks]
+    installed --> verify[Verify wheel checksum]
+    verify --> test[Run wheel install checks]
+    editable --> sr[Source report]
+    test --> wr[Wheel report]
+```
+
+Read the workflow by dependency, even when a declaration appears above its
+producer. A step writes a named value to `$GITHUB_OUTPUT`. At job completion,
+the job exposes selected step outputs to jobs that list it in `needs`.
+
+| Value | Producer | Consumer |
+| --- | --- | --- |
+| Target list | `steps.plan.outputs.matrix` | Both strategies decode `needs.plan.outputs.matrix` with `fromJSON` |
+| Target ID | The current row's `job` field from `matrix.py` | `matrix.job` labels the job and becomes `JOB_ID` for `ci/run.py --job` |
+| Target interpreter | `matrix.python` selects the version for the setup step | `steps.target.outputs.python-path` becomes `TARGET` for `--target-python` |
+| Wheel digest | `steps.hash.outputs.sha256` | Wheel passes `needs.build.outputs.sha256` to `--sha256` |
+| Distribution files | Build uploads the `distributions` artifact | Wheel downloads the files into `dist/` |
+
+The YAML alias `*test_strategy` repeats the matrix definition.
+`*setup_target_python` repeats only the interpreter setup step.
+Each job runs its own copy. In report names, `github.job` identifies
+the installation method (`source` or `wheel`) and `matrix.job` identifies
+the compatibility target.
+
+The shared `&launcher` step selects Python for the CI scripts before
+the planner reads the matrix. Change this version in the workflow.
+Change Nengo test versions in `ci/matrix.toml`. When updating an action,
+verify the release commit in that action's repository and update both
+the pinned SHA and its adjacent release comment.
+
 ## Run one matrix target locally or on a hosted runner
 
 Use the same launcher in both environments. Copy the job ID from the preview
