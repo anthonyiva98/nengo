@@ -319,7 +319,9 @@ def main():
     parser.add_argument(
         "--format", choices=["table", "markdown", "json"], default="table"
     )
-    parser.add_argument("--os", choices=SYSTEMS)
+    parser.add_argument(
+        "--os", choices=SYSTEMS, action="append", help="Repeat to include multiple OSes"
+    )
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--check-docs", action="store_true")
     group.add_argument("--update-docs", action="store_true")
@@ -332,7 +334,7 @@ def main():
     rows = [
         r
         for r in plan(data, args.selection, args.versions)
-        if not args.os or args.os == r["os"]
+        if not args.os or r["os"] in args.os
     ]
     require(rows, "No matching targets")
     if args.format == "json":

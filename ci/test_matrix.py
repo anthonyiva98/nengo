@@ -2,6 +2,7 @@
 
 import ast
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,32 @@ class MatrixTests(unittest.TestCase):
     def test_counts(self):
         for name, count in [("quick", 10), ("pr", 24), ("all", 30)]:
             self.assertEqual(len(matrix.plan(self.data, name)), count)
+
+    def test_quick_coverage(self):
+        rows = matrix.plan(self.data, "quick")
+        expected = {
+            (platform, py, "full")
+            for platform in self.data["platforms"]
+            for py in self.data["quick"]
+        }
+        expected.add(("linux", self.data["reference"], "basic"))
+        actual = {(r["os"], r["python"], r["profile"]) for r in rows}
+        self.assertEqual(actual, expected)
+        self.assertEqual(len({r["job"] for r in rows}), len(rows))
+
+    def test_platform_selection(self):
+        # Separate hosted runs must partition the plan without changing target IDs.
+        for selection in ("pilot", "quick"):
+            rows = matrix.plan(self.data, selection)
+            for systems in (("linux", "windows"), ("macos",), ("linux",), ()):
+                argv = ["matrix.py", "--selection", selection, "--format", "json"]
+                for system in systems:
+                    argv.extend(["--os", system])
+                output = io.StringIO()
+                with patch.object(sys, "argv", argv), patch("sys.stdout", output):
+                    matrix.main()
+                expected = [r for r in rows if not systems or r["os"] in systems]
+                self.assertEqual(json.loads(output.getvalue())["include"], expected)
 
     def test_pilot(self):
         for py in self.data["python"]:

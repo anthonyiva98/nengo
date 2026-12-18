@@ -167,39 +167,45 @@ Compare plans without installing packages.
 
 ## Fork pilot
 
-The pilot workflow is handwritten. It reads the matrix at run time. Preview it
-from any OS with the following command.
+The fork uses one workflow with independent runs. Each push selects a
+subset of the shared matrix before GitHub creates the jobs. The summary
+expects only that subset. A queued macOS job cannot hold up the Linux and
+Windows summary. Normal pushes to `ci/pilot` do not trigger this workflow.
 
-    py -3.13 ci\matrix.py --selection pilot --format json
+| Push branch | Selection | Platforms and runners | Dependencies |
+| --- | --- | --- | --- |
+| `ci/pilot-run` | pilot | ubuntu-latest, windows-latest | reference |
+| `ci/pilot-quick` | quick | ubuntu-latest, windows-latest | reference |
+| `ci/pilot-latest` | pilot | ubuntu-latest | latest |
+| `ci/pilot-macos` | pilot | macos-latest (ARM64) | reference |
+| `ci/pilot-macos-intel` | pilot | macos-15-intel (x64) | reference |
 
-The reference pilot selects one Full row per configured platform for the
-reference Python. Hosted validation maps Linux, Windows and macOS to
-ubuntu-latest, windows-latest and macos-latest respectively. Each runs
-source and wheel separately. The same pure Python wheel is built once on
-Ubuntu. Revisit this assumption if native extensions are introduced.
-Local execution filters the preview to your host OS.
+Preview the hosted selections from the repository root. Repeat `--os` to
+include several platforms. Omitting it shows the complete selection from
+the generated table above. Local execution still filters to the host OS.
 
-    py -3.13 ci\run.py --selection pilot --dry-run
+    py -3.13 ci\matrix.py --selection pilot --os linux --os windows
+    py -3.13 ci\matrix.py --selection quick --os linux --os windows
+    py -3.13 ci\matrix.py --selection pilot --versions latest --os linux
+    py -3.13 ci\matrix.py --selection pilot --os macos
 
-Changing the reference updates the target automatically. The launcher stays
-on Python 3.13. Review runner availability before changing the target.
-The shared pytest filter exercises a small subset of the suite.
+Each target runs source and wheel separately with the same focused pytest
+filter. Full and Basic describe installed dependencies. The launcher stays
+on Python 3.13. Each run builds its own pure Python wheel once on Ubuntu.
+Revisit this if native extensions are introduced.
 
-On the personal fork, enable Actions and push the reviewed commit to
-ci/pilot-run to start the pilot. Normal ci/pilot pushes do not trigger it.
-Check the destination before pushing. Use the Actions page to rerun a commit.
+Check the fork destination, then push the reviewed commit to the desired
+branches. These examples start three independent runs of the same revision.
 
     git remote get-url --push origin
-    git push origin HEAD:refs/heads/ci/pilot-run
+    git push origin HEAD:refs/heads/ci/pilot-quick
+    git push origin HEAD:refs/heads/ci/pilot-macos
+    git push origin HEAD:refs/heads/ci/pilot-macos-intel
 
-For a separate Linux-only latest-dependency run, preview the plan
-then push to the discovery branch. Both test jobs and the planner use the
-same strategy. A discovery failure stays visible in its own workflow run.
-There is no scheduled trigger in the fork. A repeat push of an unchanged
-branch does not start a new run. Use Re-run all jobs instead.
-
-    py -3.13 ci\matrix.py --selection pilot --versions latest --os linux --format json
-    git push origin HEAD:refs/heads/ci/pilot-latest
+Both macOS runs share target IDs. Use the branch and the report's `arch`
+field to distinguish them. Compare queue time separately from execution
+time. The images can also differ in OS version. To repeat an unchanged
+commit, use **Re-run all jobs** so all reports belong to the same attempt.
 
 Infrastructure checks, matrix selection and the distribution build run
 independently. Source needs only the matrix. Wheel also needs the built
@@ -216,11 +222,11 @@ run if packaging fails. Both test jobs try to upload reports after failures.
 
 ```mermaid
 flowchart TD
-    push[Reference or latest pilot push] --> select
+    push[Pilot branch push] --> select
     push --> infrastructure[Infrastructure checks]
     push --> sdist
     subgraph plan[Select compatibility targets]
-        config[matrix.toml] --> select[matrix.py --selection pilot]
+        config[matrix.toml] --> select[matrix.py with branch selection]
         select --> rows[Export JSON include array]
     end
     subgraph build[Build distributions]
@@ -327,7 +333,7 @@ test outputs are temporary. Use a different absolute report path for each run.
 - A failed wheel build leaves source validation available. Jobs use fresh
   virtual environments and continue after command failures. Any failed mode
   gives a nonzero final exit status. Temporary distributions and environments
-  are removed on exit. This pilot does not publish or change hosted CI.
+  are removed on exit. The pilot does not publish packages.
 
 ## Reading the combined report
 

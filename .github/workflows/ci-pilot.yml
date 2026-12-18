@@ -1,13 +1,21 @@
 name: Nengo CI pilot
+run-name: Nengo CI pilot / ${{ github.ref_name }}
 on:
   push:
-    branches: [ci/pilot-run, ci/pilot-latest]
+    branches:
+      - ci/pilot-run
+      - ci/pilot-quick
+      - ci/pilot-latest
+      - ci/pilot-macos
+      - ci/pilot-macos-intel
   workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
+  # Planning and both install modes must resolve job IDs against the same selection.
+  CI_SELECTION: ${{ github.ref == 'refs/heads/ci/pilot-quick' && 'quick' || 'pilot' }}
   # Keep dependency discovery independent from reference validation.
   CI_VERSIONS: ${{ github.ref == 'refs/heads/ci/pilot-latest' && 'latest' || 'reference' }}
   PYTEST_FILTER: test_node and test_len
@@ -38,11 +46,13 @@ jobs:
       - name: Export pilot targets as JSON
         id: plan
         run: |
-          # Isolate dependency discovery from the cross-platform reference check.
-          args=(--selection pilot --versions "$CI_VERSIONS" --format json)
-          if [[ "$CI_VERSIONS" == latest ]]; then
-            args+=(--os linux)
-          fi
+          # Export only scheduled targets so the summary expects reports from this run.
+          args=(--selection "$CI_SELECTION" --versions "$CI_VERSIONS" --format json)
+          case "$GITHUB_REF" in
+            refs/heads/ci/pilot-macos|refs/heads/ci/pilot-macos-intel) args+=(--os macos) ;;
+            refs/heads/ci/pilot-latest) args+=(--os linux) ;;
+            *) args+=(--os linux --os windows) ;;
+          esac
           rows=$(python ci/matrix.py "${args[@]}")
           echo "matrix=$rows" >> "$GITHUB_OUTPUT"
 
@@ -97,8 +107,11 @@ jobs:
   source:
     needs: plan
     name: Test editable source / ${{ matrix.job }}
+    # Keep both install modes on the same architecture within each run.
     runs-on: &test_runner >-
-      ${{ fromJSON('{"linux":"ubuntu-latest","windows":"windows-latest","macos":"macos-latest"}')[matrix.os] }}
+      ${{ matrix.os == 'macos' && github.ref == 'refs/heads/ci/pilot-macos-intel'
+          && 'macos-15-intel'
+          || fromJSON('{"linux":"ubuntu-latest","windows":"windows-latest","macos":"macos-latest"}')[matrix.os] }}
     timeout-minutes: 30
     # Expand the plan first. Each row supplies matrix.job and matrix.python.
     strategy: &test_strategy
@@ -122,7 +135,7 @@ jobs:
           TARGET: ${{ steps.target.outputs.python-path }}
           JOB_ID: ${{ matrix.job }}
         run: |
-          python ci/run.py --selection pilot --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
+          python ci/run.py --selection "$CI_SELECTION" --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install source -- -q -k "$PYTEST_FILTER"
       - &reports
         name: Upload available reports even after a failed check
@@ -157,7 +170,7 @@ jobs:
           JOB_ID: ${{ matrix.job }}
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
-          python ci/run.py --selection pilot --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
+          python ci/run.py --selection "$CI_SELECTION" --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install wheel --wheel dist/*.whl --sha256 "$SHA256" \
             -- -q -k "$PYTEST_FILTER"
       - *reports
