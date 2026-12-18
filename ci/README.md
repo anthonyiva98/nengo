@@ -444,3 +444,23 @@ the first installation is on its sixth stage. Shared setup and final cleanup
 only show the overall step. Blocked or skipped stages leave gaps so the
 remaining numbers stay stable. Use the status summary for pass/fail counts.
 Step counts do not predict elapsed time. Use the timing breakdown for that.
+
+### Comparing source and wheel test inputs
+
+For Basic and Full, the isolated target interpreter runs pytest through
+`ci/observe.py`. Each installation's `observations.json` retains the original
+selected node IDs, setup/call/teardown outcomes and seconds, pytest version,
+ini fingerprint, registered plugin distributions and loaded conftest paths.
+The observer records test-scoped seed and NumPy RandomState fixtures when
+created, without requesting fixtures or drawing samples. It fingerprints
+the initial state and records effective Nengo rc options at call entry.
+Review rc values and paths before sharing local artifacts.
+
+In `combined.json`, inspect `parity` by target. Matching uses package-relative
+paths and preserves class names and parameter IDs. The seconds and environment
+pairs are ordered source then wheel. Dependencies compare frozen version pins.
+A difference can mean a field is present on just one side. Check observed
+counts and capture errors before interpreting empty lists. Skipped tests
+may never enter the call phase. No evidence is collected for deselected
+tests, arbitrary random number calls or subsequent configuration changes.
+Comparisons do not affect pass/fail status or the Markdown summary.

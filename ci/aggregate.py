@@ -140,11 +140,69 @@ def compare(pair):
         )
 
 
+def parity(pair, files):
+    """Compare selected cases without changing the result of either installation."""
+    if not any(path.is_file() for path in files.values()):
+        return None  # Runtime-only and pre-instrumentation reports.
+    if any(m not in files or not files[m].is_file() for m in MODES):
+        return {"status": "unpaired"}
+    try:
+        source, wheel = (
+            json.loads(files[m].read_text(encoding="utf-8")) for m in MODES
+        )
+
+        def index(data):
+            rows = {case["key"]: case for case in data["cases"].values()}
+            if len(rows) != len(data["cases"]):
+                raise ValueError("ambiguous test identity")
+            return rows
+
+        a, b = index(source), index(wheel)
+        common = sorted(a.keys() & b.keys())
+        result = dict(
+            status="compared",
+            matched=len(common),
+            source_only=sorted(a.keys() - b.keys()),
+            wheel_only=sorted(b.keys() - a.keys()),
+            capture_errors={
+                m: d.get("errors", []) for m, d in zip(MODES, (source, wheel))
+            },
+        )
+        for field in ("seed", "rng", "rng_type", "rc"):
+            result[field] = {
+                "observed_both": sum(field in a[k] and field in b[k] for k in common),
+                "different": [k for k in common if a[k].get(field) != b[k].get(field)],
+            }
+
+        def outcomes(case):
+            return {phase: value[0] for phase, value in case["phases"].items()}
+
+        result["outcomes"] = [k for k in common if outcomes(a[k]) != outcomes(b[k])]
+        result["seconds"] = {
+            k: [sum(v[1] for v in rows[k]["phases"].values()) for rows in (a, b)]
+            for k in common
+        }
+        left, right = source["environment"], wheel["environment"]
+        result["environment"] = {
+            key: [left.get(key), right.get(key)]
+            for key in sorted(left.keys() | right.keys())
+            if left.get(key) != right.get(key)
+        }
+        if all("pins" in pair[m] for m in MODES):
+            result["dependencies"] = sorted(
+                set(pair["source"]["pins"]) ^ set(pair["wheel"]["pins"])
+            )
+        return result
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return {"status": "unreadable or ambiguous observations"}
+
+
 def collect(root, plan=None, upstream=None, revision=None, digest=None):
     """Compare observed jobs with the plan, including jobs that produced no files."""
     errors, notes, rows, expected = [], [], {}, set()
     upstream = upstream or {}
     run_errors = []
+    files = {}
     if upstream.get("build") == "success" and not digest:
         errors.append("Build succeeded without a wheel checksum.")
     if plan is not None:
@@ -194,6 +252,9 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
                             f"{key} / {mode} has missing or inconsistent pytest evidence."
                         )
                 pair[mode] = entry
+                files.setdefault(key, {})[mode] = (
+                    path.parent / job["label"] / "observations.json"
+                )
                 if mode == "wheel":
                     entry["sha256"] = data.get("wheel_sha256")
                     if digest and entry["sha256"] != digest:
@@ -254,6 +315,11 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
         errors=errors,
         observations=notes,
         targets=rows,
+        parity={
+            key: comparison
+            for key, pair in rows.items()
+            if (comparison := parity(pair, files.get(key, {}))) is not None
+        },
     )
 
 

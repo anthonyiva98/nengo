@@ -49,6 +49,42 @@ class AggregateTests(unittest.TestCase):
         (folder / "summary.json").write_text(json.dumps(data))
         return job
 
+    def test_observations_compare_without_gating(self):
+        for mode, seed in [("source", 1), ("wheel", 2)]:
+            job = self.write(mode)
+            case = dict(
+                key="tests/a.py::test_x[1]",
+                seed=seed,
+                rng="same",
+                rc=mode,
+                phases={"call": ["passed", seed]},
+            )
+            data = dict(cases={mode: case}, environment={"plugins": [mode]})
+            (job / "observations.json").write_text(json.dumps(data))
+            (job / "dependencies.txt").write_text("common==1\nextra==%s\n" % seed)
+        report = aggregate.collect(self.root)
+        self.assertEqual(report["status"], "passed")
+        diff = report["parity"]["target-1"]
+        self.assertEqual(diff["matched"], 1)
+        self.assertEqual(diff["seed"]["different"], [case["key"]])
+        self.assertEqual(diff["rc"]["different"], [case["key"]])
+        self.assertEqual(diff["rng"]["different"], [])
+        self.assertEqual(diff["seconds"][case["key"]], [1, 2])
+        self.assertEqual(diff["dependencies"], ["extra==1", "extra==2"])
+        self.assertIn("plugins", diff["environment"])
+
+    def test_partial_observations(self):
+        a, b = [self.write(m) / "observations.json" for m in ("source", "wheel")]
+        self.assertEqual(aggregate.collect(self.root)["parity"], {})
+        a.write_text("{")
+        self.assertEqual(
+            aggregate.collect(self.root)["parity"]["target-1"]["status"], "unpaired"
+        )
+        b.write_text("{}")
+        report = aggregate.collect(self.root)
+        self.assertEqual(report["status"], "passed")
+        self.assertIn("unreadable", report["parity"]["target-1"]["status"])
+
     def test_one_local_run_both_modes(self):
         for mode in aggregate.MODES:
             self.write(mode)
