@@ -108,10 +108,11 @@ jobs:
     needs: plan
     name: Test editable source / ${{ matrix.job }}
     # Keep both install modes on the same architecture within each run.
+    # Ubuntu 24.04 has setup-python builds for 3.8 and 3.9 as well as newer targets.
     runs-on: &test_runner >-
       ${{ matrix.os == 'macos' && github.ref == 'refs/heads/ci/pilot-macos-intel'
           && 'macos-15-intel'
-          || fromJSON('{"linux":"ubuntu-latest","windows":"windows-latest","macos":"macos-latest"}')[matrix.os] }}
+          || fromJSON('{"linux":"ubuntu-24.04","windows":"windows-latest","macos":"macos-latest"}')[matrix.os] }}
     timeout-minutes: 30
     # Expand the plan first. Each row supplies matrix.job and matrix.python.
     strategy: &test_strategy

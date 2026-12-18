@@ -174,11 +174,17 @@ Windows summary. Normal pushes to `ci/pilot` do not trigger this workflow.
 
 | Push branch | Selection | Platforms and runners | Dependencies |
 | --- | --- | --- | --- |
-| `ci/pilot-run` | pilot | ubuntu-latest, windows-latest | reference |
-| `ci/pilot-quick` | quick | ubuntu-latest, windows-latest | reference |
-| `ci/pilot-latest` | pilot | ubuntu-latest | latest |
+| `ci/pilot-run` | pilot | ubuntu-24.04, windows-latest | reference |
+| `ci/pilot-quick` | quick | ubuntu-24.04, windows-latest | reference |
+| `ci/pilot-latest` | pilot | ubuntu-24.04 | latest |
 | `ci/pilot-macos` | pilot | macos-latest (ARM64) | reference |
 | `ci/pilot-macos-intel` | pilot | macos-15-intel (x64) | reference |
+
+Linux validation uses Ubuntu 24.04 across the matrix so the OS stays
+constant when comparing Python versions. The [setup-python manifest](https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json)
+has no x64 builds of Python 3.8 or 3.9 for Ubuntu 26.04. Check every target
+and the launcher before upgrading the validation image. Planning, CI script
+checks, packaging and aggregation continue to use ubuntu-latest.
 
 Preview the hosted selections from the repository root. Repeat `--os` to
 include several platforms. Omitting it shows the complete selection from
