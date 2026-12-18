@@ -154,6 +154,19 @@ class MatrixTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 2)
                 self.assertIn(message, err.getvalue())
 
+    def test_snapshot_returns_canonical_path(self):
+        # Exercise an alternate spelling without requiring Windows short names.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "setup.py").touch()
+            (root / "alias").mkdir()
+            with patch.object(runner, "ROOT", root), patch.object(
+                subprocess, "check_output", return_value=b"setup.py\0"
+            ):
+                tree = runner.snapshot(root / "alias" / "..")
+            self.assertEqual(tree, root.resolve() / "checkout")
+            self.assertTrue((tree / "setup.py").is_file())
+
     def test_interpreter(self):
         version = "%d.%d" % sys.version_info[:2]
         self.assertTrue(runner.interpreter(sys.executable, version)["executable"])

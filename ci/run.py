@@ -42,7 +42,9 @@ def snapshot(work):
         shutil.copy2(source, dest)
     if not (tree / "setup.py").is_file():
         sys.exit("Run from a Git checkout of Nengo Core.")
-    return tree
+    # Legacy pip compares editable paths as strings when adding extras.
+    # Expand Windows short names before either install writes an egg-link.
+    return tree.resolve(strict=True)
 
 
 def environment(report, work, name, launcher):
