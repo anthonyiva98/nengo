@@ -175,6 +175,7 @@ Windows summary. Normal pushes to `ci/pilot` do not trigger this workflow.
 | Push branch | Selection | Platforms and runners | Dependencies |
 | --- | --- | --- | --- |
 | `ci/pilot-run` | pilot | ubuntu-24.04, windows-latest | reference |
+| `ci/pilot-suite` | pilot | ubuntu-24.04, windows-latest | reference |
 | `ci/pilot-quick` | quick | ubuntu-24.04, windows-latest | reference |
 | `ci/pilot-latest` | pilot | ubuntu-24.04 | latest |
 | `ci/pilot-macos` | pilot | macos-latest (ARM64) | reference |
@@ -195,8 +196,20 @@ the generated table above. Local execution still filters to the host OS.
     py -3.13 ci\matrix.py --selection pilot --versions latest --os linux
     py -3.13 ci\matrix.py --selection pilot --os macos
 
-Each target runs source and wheel separately with the same focused pytest
-filter. Full and Basic describe installed dependencies. The launcher stays
+Each target runs source and wheel separately. Full and Basic select
+dependencies. Only `ci/pilot-suite` runs the default Nengo test suite
+without a keyword filter. Other branches select `test_node and test_len`.
+The suite retains Nengo's default skips and exclusions. Compare source
+and wheel collection counts as well as failures before assuming parity.
+
+Preview the suite targets, reproduce both installs on the local host, or
+trigger the hosted suite independently with the last command.
+
+    py -3.13 ci\matrix.py --selection pilot --os linux --os windows
+    py -3.13 ci\run.py --selection pilot -- -q --tb=short
+    git push origin HEAD:refs/heads/ci/pilot-suite
+
+The launcher stays
 on Python 3.13. Each run builds its own pure Python wheel once on Ubuntu.
 Revisit this if native extensions are introduced.
 

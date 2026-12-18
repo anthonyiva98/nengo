@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ci/pilot-run
+      - ci/pilot-suite
       - ci/pilot-quick
       - ci/pilot-latest
       - ci/pilot-macos
@@ -18,7 +19,8 @@ env:
   CI_SELECTION: ${{ github.ref == 'refs/heads/ci/pilot-quick' && 'quick' || 'pilot' }}
   # Keep dependency discovery independent from reference validation.
   CI_VERSIONS: ${{ github.ref == 'refs/heads/ci/pilot-latest' && 'latest' || 'reference' }}
-  PYTEST_FILTER: test_node and test_len
+  # Only the suite branch omits the focused pytest selection.
+  PYTEST_FILTER: ${{ github.ref != 'refs/heads/ci/pilot-suite' && 'test_node and test_len' || '' }}
 
 # Pin each action to the commit of its own release. Update the SHA and tag together.
 # Anchors reuse definitions. Each job still runs its steps on a fresh runner.
@@ -136,8 +138,14 @@ jobs:
           TARGET: ${{ steps.target.outputs.python-path }}
           JOB_ID: ${{ matrix.job }}
         run: |
+          pytest_args=(-q)
+          if [[ -n "$PYTEST_FILTER" ]]; then
+            pytest_args+=(-k "$PYTEST_FILTER")
+          else
+            pytest_args+=(--tb=short)
+          fi
           python ci/run.py --selection "$CI_SELECTION" --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
-            --reports reports --install source -- -q -k "$PYTEST_FILTER"
+            --reports reports --install source -- "${pytest_args[@]}"
       - &reports
         name: Upload available reports even after a failed check
         if: always()
@@ -171,9 +179,15 @@ jobs:
           JOB_ID: ${{ matrix.job }}
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
+          pytest_args=(-q)
+          if [[ -n "$PYTEST_FILTER" ]]; then
+            pytest_args+=(-k "$PYTEST_FILTER")
+          else
+            pytest_args+=(--tb=short)
+          fi
           python ci/run.py --selection "$CI_SELECTION" --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install wheel --wheel dist/*.whl --sha256 "$SHA256" \
-            -- -q -k "$PYTEST_FILTER"
+            -- "${pytest_args[@]}"
       - *reports
 
   summary:
