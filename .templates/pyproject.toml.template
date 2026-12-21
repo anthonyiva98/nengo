@@ -7,4 +7,7 @@ basic = [
     {{ requirement | tojson | replace('\\u003e', '>') | replace('\\u003c', '<') }},
     {% endfor %}
 ]
+
+[tool.check-manifest]
+ignore = ["ci", "ci/*"]
 {% endblock %}

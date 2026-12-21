@@ -16,6 +16,8 @@ contributing_rst: {}
 contributors_rst: {}
 
 manifest_in:
+  prune:
+    - ci
   graft:
     - nengo-data
   recursive-include:

@@ -13,6 +13,9 @@ basic = [
     "matplotlib>=1.4",
 ]
 
+[tool.check-manifest]
+ignore = ["ci", "ci/*"]
+
 [tool.black]
 target-version = ['py38']
 force_exclude = '''

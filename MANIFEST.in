@@ -37,6 +37,7 @@ global-exclude *-checkpoint.ipynb
 global-exclude *.pyc *.pyo *.pyd
 
 # Repo-specific files
+prune ci
 graft nengo-data
 recursive-include nengo *.md
 recursive-include nengo *.rst
