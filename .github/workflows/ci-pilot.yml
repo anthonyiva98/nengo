@@ -6,6 +6,7 @@ on:
       - ci/pilot-run
       - ci/pilot-suite
       - ci/pilot-quick
+      - ci/pilot-quick-suite
       - ci/pilot-latest
       - ci/pilot-macos
       - ci/pilot-macos-intel
@@ -16,11 +17,11 @@ permissions:
 
 env:
   # Planning and both install modes must resolve job IDs against the same selection.
-  CI_SELECTION: ${{ github.ref == 'refs/heads/ci/pilot-quick' && 'quick' || 'pilot' }}
+  CI_SELECTION: ${{ (github.ref == 'refs/heads/ci/pilot-quick' || github.ref == 'refs/heads/ci/pilot-quick-suite') && 'quick' || 'pilot' }}
   # Keep dependency discovery independent from reference validation.
   CI_VERSIONS: ${{ github.ref == 'refs/heads/ci/pilot-latest' && 'latest' || 'reference' }}
-  # Only the suite branch omits the focused pytest selection.
-  PYTEST_FILTER: ${{ github.ref != 'refs/heads/ci/pilot-suite' && 'test_node and test_len' || '' }}
+  # Each suite branch omits the focused pytest selection.
+  PYTEST_FILTER: ${{ github.ref != 'refs/heads/ci/pilot-suite' && github.ref != 'refs/heads/ci/pilot-quick-suite' && 'test_node and test_len' || '' }}
 
 # Pin each action to the commit of its own release. Update the SHA and tag together.
 # Anchors reuse definitions. Each job still runs its steps on a fresh runner.
