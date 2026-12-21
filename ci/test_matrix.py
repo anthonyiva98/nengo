@@ -326,10 +326,27 @@ class MatrixTests(unittest.TestCase):
                 self.assertEqual(
                     args[2:],
                     [
-                        "--ignore", str(site / "nengo/tests/test_setup.py"),
-                        "--ignore", str(site / "nengo/tests/test_examples.py"),
+                        "--ignore",
+                        str(site / "nengo/tests/test_setup.py"),
+                        "--ignore",
+                        str(site / "nengo/tests/test_examples.py"),
                     ],
                 )
+                # Simulate two spellings of the same location without requiring
+                # Windows short names or permission to create symbolic links.
+                alias = root / "alias"
+                package.origin = str(alias / "nengo/__init__.py")
+                with patch.object(
+                    Path,
+                    "resolve",
+                    autospec=True,
+                    side_effect=lambda path: (
+                        site / "nengo" if path.parent == alias else path
+                    ),
+                ):
+                    args, _ = options(checkout)
+                self.assertEqual(args[1], str(alias))
+                self.assertEqual(args[3], str(alias / "nengo/tests/test_setup.py"))
                 package.origin = str(checkout / "nengo/__init__.py")
                 with self.assertRaisesRegex(RuntimeError, "isolated wheel"):
                     options(checkout)

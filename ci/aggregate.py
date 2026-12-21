@@ -160,7 +160,7 @@ def parity(pair, files):
         a, b = index(source), index(wheel)
         common = sorted(a.keys() & b.keys())
         result = dict(
-            status="compared",
+            status="compared" if common else "no matching tests",
             matched=len(common),
             source_only=sorted(a.keys() - b.keys()),
             wheel_only=sorted(b.keys() - a.keys()),
@@ -280,7 +280,13 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
                 status="blocked" if blocked else "missing",
                 stage="upstream job skipped" if blocked else "no usable report",
             )
+    comparisons = {}
     for key, pair in sorted(rows.items()):
+        result = parity(pair, files.get(key, {}))
+        if result is not None:
+            comparisons[key] = result
+            if result["status"] == "no matching tests":
+                errors.append(f"{key} has no shared test IDs. Cannot compare inputs.")
         notes.extend(f"{key} — {note}" for note in compare(pair))
     jobs = [j for pair in rows.values() for j in pair.values()]
     passed = sum(j["status"] == "passed" for j in jobs)
@@ -315,11 +321,7 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
         errors=errors,
         observations=notes,
         targets=rows,
-        parity={
-            key: comparison
-            for key, pair in rows.items()
-            if (comparison := parity(pair, files.get(key, {}))) is not None
-        },
+        parity=comparisons,
     )
 
 

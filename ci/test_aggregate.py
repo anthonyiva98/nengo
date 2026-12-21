@@ -73,6 +73,15 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(diff["dependencies"], ["extra==1", "extra==2"])
         self.assertIn("plugins", diff["environment"])
 
+    def test_disjoint_tests_are_not_parity(self):
+        for mode in ("source", "wheel"):
+            folder = self.write(mode)
+            data = dict(cases={mode: dict(key=mode, phases={})}, environment={})
+            (folder / "observations.json").write_text(json.dumps(data))
+        report = aggregate.collect(self.root)
+        self.assertIn("no shared test IDs", report["errors"][0])
+        self.assertEqual(report["parity"]["target-1"]["status"], "no matching tests")
+
     def test_partial_observations(self):
         a, b = [self.write(m) / "observations.json" for m in ("source", "wheel")]
         self.assertEqual(aggregate.collect(self.root)["parity"], {})

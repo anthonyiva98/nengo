@@ -464,4 +464,5 @@ A difference can mean a field is present on just one side. Check observed
 counts and capture errors before interpreting empty lists. Skipped tests
 may never enter the call phase. No evidence is collected for deselected
 tests, arbitrary random number calls or subsequent configuration changes.
-Comparisons do not affect pass/fail status or the Markdown summary.
+Differences are advisory. Paired observations with no shared test IDs
+are incomplete evidence and fail aggregation.

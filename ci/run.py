@@ -295,7 +295,7 @@ def main():
     try:
         tmp = tempfile.TemporaryDirectory(prefix="nengo-")
         try:
-            execute(Path(tmp.name), rows, args, report)
+            execute(Path(tmp.name).resolve(strict=True), rows, args, report)
         finally:
             with report.stage("workspace cleanup"):
                 tmp.cleanup()

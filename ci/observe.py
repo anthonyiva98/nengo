@@ -87,8 +87,11 @@ class Observer:
 
 def wheel_options(checkout):
     """Give pytest the same package-relative node IDs and setup hooks as source."""
-    package = Path(importlib.util.find_spec("nengo").origin).resolve().parent
-    if Path(sys.prefix).resolve() not in package.parents or checkout in package.parents:
+    # Pytest compares collection paths lexically, including Windows short names.
+    # Resolve aliases only for the provenance check, never for rootdir or --ignore.
+    package = Path(importlib.util.find_spec("nengo").origin).absolute().parent
+    parents = package.resolve().parents
+    if Path(sys.prefix).resolve() not in parents or checkout in parents:
         raise RuntimeError("Expected Nengo from the isolated wheel environment")
     # Import this file alone. Adding the checkout to sys.path could mask wheel defects.
     spec = importlib.util.spec_from_file_location(
