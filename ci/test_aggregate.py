@@ -12,6 +12,45 @@ import aggregate
 
 
 class AggregateTests(unittest.TestCase):
+    def test_version_tables(self):
+        source = dict(
+            status="failed", failures=["both", "only|source"], pins=["numpy==1"]
+        )
+        wheel = dict(status="failed", failures=["both"], pins=["numpy==1"])
+        pair = dict(source=source, wheel=wheel)
+        targets = {
+            "linux-py3.13-full-a": pair,
+            "windows-py3.13-full-a": pair,
+            "linux-py3.8-basic-b": dict(
+                source=source, wheel=dict(wheel, pins=["numpy==2"])
+            ),
+        }
+        md = "\n".join(aggregate.version_tables(dict(targets=targets)))
+        self.assertLess(md.index("Python 3.8"), md.index("Python 3.13"))
+        self.assertEqual(md.count("| OS |"), 2)
+        self.assertIn("| `both` | X | X | X | X |", md)
+        self.assertIn("| `only&#124;source` | X | - | X | - |", md)
+        self.assertIn("source: numpy==1 / wheel: numpy==2", md)
+
+    def test_collapsed_failures(self):
+        def pair(path):
+            return dict(
+                source=dict(status="failed", failures=[path, "case[2]"]),
+                wheel=dict(status="failed", failures=["case[2]"]),
+            )
+
+        targets = {
+            "linux-py3.15-full-a": pair("test[a/b]"),
+            "windows-py3.15-full-a": pair(r"test[a\\b]"),
+        }
+        md = "\n".join(aggregate.version_tables(dict(targets=targets)))
+        self.assertIn("<details><summary>Failed tests (2)", md)
+        self.assertIn("| `test[a/b]` | X | - | X | - |", md)
+        self.assertEqual(md.count("| 1 | 1 | 0 |"), 2)
+        del targets["linux-py3.15-full-a"]["wheel"]
+        md = "\n".join(aggregate.version_tables(dict(targets=targets)))
+        self.assertIn("| - | - | - |", md)
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.target = dict(job="target-1", profile="full")
@@ -207,7 +246,7 @@ class AggregateTests(unittest.TestCase):
         text = page.read_text(encoding="utf-8")
         self.assertEqual(text, (out / "combined.md").read_text(encoding="utf-8"))
         self.assertIn("suite.broken", text)
-        self.assertIn("pytest — failed", text)
+        self.assertIn("pytest - failed", text)
         self.assertNotIn("Runtime simulations", text)
         self.assertNotIn("Selected stage times", text)
         self.assertNotIn("Report error", text)
