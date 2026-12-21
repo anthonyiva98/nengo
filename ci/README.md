@@ -178,6 +178,7 @@ Windows summary. Normal pushes to `ci/pilot` do not trigger this workflow.
 | `ci/pilot-suite` | pilot | ubuntu-24.04, windows-latest | reference |
 | `ci/pilot-quick` | quick | ubuntu-24.04, windows-latest | reference |
 | `ci/pilot-quick-suite` | quick | ubuntu-24.04, windows-latest | reference |
+| `ci/pilot-all-suite` | all | ubuntu-24.04, windows-latest | reference |
 | `ci/pilot-latest` | pilot | ubuntu-24.04 | latest |
 | `ci/pilot-macos` | pilot | macos-latest (ARM64) | reference |
 | `ci/pilot-macos-intel` | pilot | macos-15-intel (x64) | reference |
@@ -198,7 +199,7 @@ the generated table above. Local execution still filters to the host OS.
     py -3.13 ci\matrix.py --selection pilot --os macos
 
 Each target runs source and wheel separately. Full and Basic select
-dependencies. Both `ci/pilot-suite` and `ci/pilot-quick-suite` run the default suite
+dependencies. The three suite branches run the default suite
 without a keyword filter. Other branches select `test_node and test_len`.
 The suite retains Nengo's default skips and exclusions. Compare source
 and wheel collection counts as well as failures before assuming parity.
@@ -215,8 +216,14 @@ To run the same suite across Quick targets, including the Linux Basic row:
     py -3.13 ci\matrix.py --selection quick --os linux --os windows
     git push origin HEAD:refs/heads/ci/pilot-quick-suite
 
-The launcher stays
-on Python 3.13. Each run builds its own pure Python wheel once on Ubuntu.
+To include all Linux and Windows reference targets and boundary cases,
+including Quick, use the following commands. Runtime targets stop after
+the NumPy-only checks and simulation.
+
+    py -3.13 ci\matrix.py --selection all --os linux --os windows
+    git push origin HEAD:refs/heads/ci/pilot-all-suite
+
+The launcher stays on Python 3.13. Each run builds its own pure Python wheel once on Ubuntu.
 Revisit this if native extensions are introduced.
 
 Check the fork destination, then push the reviewed commit to the desired

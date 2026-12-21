@@ -7,6 +7,7 @@ on:
       - ci/pilot-suite
       - ci/pilot-quick
       - ci/pilot-quick-suite
+      - ci/pilot-all-suite
       - ci/pilot-latest
       - ci/pilot-macos
       - ci/pilot-macos-intel
@@ -17,11 +18,17 @@ permissions:
 
 env:
   # Planning and both install modes must resolve job IDs against the same selection.
-  CI_SELECTION: ${{ (github.ref == 'refs/heads/ci/pilot-quick' || github.ref == 'refs/heads/ci/pilot-quick-suite') && 'quick' || 'pilot' }}
+  CI_SELECTION: >-
+    ${{ github.ref == 'refs/heads/ci/pilot-all-suite' && 'all'
+        || (github.ref == 'refs/heads/ci/pilot-quick' || github.ref == 'refs/heads/ci/pilot-quick-suite') && 'quick' || 'pilot' }}
   # Keep dependency discovery independent from reference validation.
   CI_VERSIONS: ${{ github.ref == 'refs/heads/ci/pilot-latest' && 'latest' || 'reference' }}
   # Each suite branch omits the focused pytest selection.
-  PYTEST_FILTER: ${{ github.ref != 'refs/heads/ci/pilot-suite' && github.ref != 'refs/heads/ci/pilot-quick-suite' && 'test_node and test_len' || '' }}
+  PYTEST_FILTER: >-
+    ${{ github.ref != 'refs/heads/ci/pilot-suite'
+        && github.ref != 'refs/heads/ci/pilot-quick-suite'
+        && github.ref != 'refs/heads/ci/pilot-all-suite'
+        && 'test_node and test_len' || '' }}
 
 # Pin each action to the commit of its own release. Update the SHA and tag together.
 # Anchors reuse definitions. Each job still runs its steps on a fresh runner.
@@ -138,15 +145,18 @@ jobs:
         env:
           TARGET: ${{ steps.target.outputs.python-path }}
           JOB_ID: ${{ matrix.job }}
+          PROFILE: ${{ matrix.profile }}
         run: |
-          pytest_args=(-q)
-          if [[ -n "$PYTEST_FILTER" ]]; then
-            pytest_args+=(-k "$PYTEST_FILTER")
-          else
-            pytest_args+=(--tb=short)
+          # Runtime runs the NumPy-only checks without pytest.
+          pytest_args=()
+          if [[ "$PROFILE" != runtime ]]; then
+            pytest_args=(-- -q --tb=short)
+            if [[ -n "$PYTEST_FILTER" ]]; then
+              pytest_args=(-- -q -k "$PYTEST_FILTER")
+            fi
           fi
           python ci/run.py --selection "$CI_SELECTION" --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
-            --reports reports --install source -- "${pytest_args[@]}"
+            --reports reports --install source "${pytest_args[@]}"
       - &reports
         name: Upload available reports even after a failed check
         if: always()
@@ -178,17 +188,20 @@ jobs:
         env:
           TARGET: ${{ steps.target.outputs.python-path }}
           JOB_ID: ${{ matrix.job }}
+          PROFILE: ${{ matrix.profile }}
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
-          pytest_args=(-q)
-          if [[ -n "$PYTEST_FILTER" ]]; then
-            pytest_args+=(-k "$PYTEST_FILTER")
-          else
-            pytest_args+=(--tb=short)
+          # Runtime runs the NumPy-only checks without pytest.
+          pytest_args=()
+          if [[ "$PROFILE" != runtime ]]; then
+            pytest_args=(-- -q --tb=short)
+            if [[ -n "$PYTEST_FILTER" ]]; then
+              pytest_args=(-- -q -k "$PYTEST_FILTER")
+            fi
           fi
           python ci/run.py --selection "$CI_SELECTION" --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install wheel --wheel dist/*.whl --sha256 "$SHA256" \
-            -- "${pytest_args[@]}"
+            "${pytest_args[@]}"
       - *reports
 
   summary:
