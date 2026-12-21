@@ -69,8 +69,8 @@ Only the Linux boundary table lists additional fixed probes. A dash means
 there is no tool pin for that row.
 Counts use reference pins, three platforms and paired source and wheel runs.
 The proposed TensorFlow check stays outside these counts until verified.
-The two setup checks require a checkout and notebook collection differs by
-installation. Compare matching test identities before interpreting count gaps.
+The source run owns the setup script and example notebook tests. Both
+installations run the shared package tests.
 
 <!-- matrix:start -->
 
@@ -447,18 +447,19 @@ Step counts do not predict elapsed time. Use the timing breakdown for that.
 
 ### Comparing source and wheel test inputs
 
-For Basic and Full, the isolated target interpreter runs pytest through
-`ci/observe.py`. Each installation's `observations.json` retains the original
-selected node IDs, setup/call/teardown outcomes and seconds, pytest version,
-ini fingerprint, registered plugin distributions and loaded conftest paths.
-The observer records test-scoped seed and NumPy RandomState fixtures when
-created, without requesting fixtures or drawing samples. It fingerprints
-the initial state and records effective Nengo rc options at call entry.
-Review rc values and paths before sharing local artifacts.
+Both installations use the checkout's setup.cfg and conftest.py. Wheel
+validation loads the hook file directly while running outside the checkout.
+Its pytest root is the installed package's parent so both modes generate
+the same `nengo/...` node IDs. This preserves pytest-rng's normal handling
+of seeds, RNGs and salts. Wheel collection excludes only the two modules
+that need repository files, `tests/test_setup.py` and `tests/test_examples.py`
+under nengo. Keep those checks in source validation.
 
-In `combined.json`, inspect `parity` by target. Matching uses package-relative
-paths and preserves class names and parameter IDs. The seconds and environment
-pairs are ordered source then wheel. Dependencies compare frozen version pins.
+For Basic and Full, `observations.json` records actual selected IDs, phase
+results and timings, pytest and plugin versions, the ini fingerprint and
+test-scoped seed values. Initial RandomState and effective Nengo rc settings
+at call entry are fingerprinted. Inspect `parity` in `combined.json` for
+differences by target. Timing pairs are ordered source then wheel.
 A difference can mean a field is present on just one side. Check observed
 counts and capture errors before interpreting empty lists. Skipped tests
 may never enter the call phase. No evidence is collected for deselected

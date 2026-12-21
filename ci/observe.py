@@ -1,6 +1,7 @@
-"""Run pytest with read-only observations in the target interpreter (Python 3.8+)."""
+"""Run isolated source and wheel tests under equivalent pytest settings."""
 
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -15,7 +16,6 @@ def fingerprint(value):
 class Observer:
     def __init__(self):
         self.cases = {}
-        self.settings = {}
         self.environment = {}
         self.errors = []
 
@@ -36,32 +36,10 @@ class Observer:
                 dist.project_name + "==" + dist.version
                 for _, dist in manager.list_plugin_distinfo()
             ),
-            "conftests": sorted(
-                (
-                    Path(name).relative_to(config.rootpath).as_posix()
-                    if config.rootpath in Path(name).parents
-                    else Path(name).name
-                )
-                for name, plugin in manager.list_name_plugin()
-                if plugin is not None and name.endswith("conftest.py")
-            ),
         }
-        # Preserve parameter IDs and class names. Never change pytest's own nodeid.
-        package = (
-            Path(sys.modules["nengo"].__file__).resolve().parent
-            if "nengo" in sys.modules
-            else None
-        )
+        # Compare actual IDs, including parameters, just as pytest-rng sees them.
         for item in session.items:
-            path = item.path.resolve()
-            key = item.nodeid
-            if package and package in path.parents:
-                key = (
-                    path.relative_to(package).as_posix()
-                    + "::"
-                    + item.nodeid.partition("::")[2]
-                )
-            self.cases[item.nodeid] = dict(key=key, phases={})
+            self.cases[item.nodeid] = dict(key=item.nodeid, phases={})
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_fixture_setup(self, fixturedef, request):
@@ -88,7 +66,7 @@ class Observer:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_call(self, item):
-        # Snapshot every effective rc option after setup, once per distinct state.
+        # Compare all rc options without persisting local paths or custom values.
         rc = getattr(sys.modules.get("nengo"), "rc", None)
         if rc is None or item.nodeid not in self.cases:
             return
@@ -97,9 +75,7 @@ class Observer:
         except Exception as exc:
             self.errors.append(type(exc).__name__)
             return
-        key = fingerprint(settings)
-        self.settings[key] = settings
-        self.cases[item.nodeid]["rc"] = key
+        self.cases[item.nodeid]["rc"] = fingerprint(settings)
 
     def pytest_runtest_logreport(self, report):
         if report.nodeid in self.cases:
@@ -109,9 +85,33 @@ class Observer:
             ]
 
 
+def wheel_options(checkout):
+    """Give pytest the same package-relative node IDs and setup hooks as source."""
+    package = Path(importlib.util.find_spec("nengo").origin).resolve().parent
+    if Path(sys.prefix).resolve() not in package.parents or checkout in package.parents:
+        raise RuntimeError("Expected Nengo from the isolated wheel environment")
+    # Import this file alone. Adding the checkout to sys.path could mask wheel defects.
+    spec = importlib.util.spec_from_file_location(
+        "nengo_ci_setup", checkout / "conftest.py"
+    )
+    setup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(setup)
+    options = ["--rootdir", str(package.parent)]
+    # These modules require repository assets (setup.py and example notebooks).
+    for module in ("test_setup.py", "test_examples.py"):
+        options.extend(["--ignore", str(package / "tests" / module)])
+    return options, setup
+
+
 if __name__ == "__main__":
     observer = Observer()
-    status = pytest.main(sys.argv[2:], plugins=[observer])
+    argv = sys.argv[4:]
+    plugins = [observer]
+    if sys.argv[2] == "wheel":
+        options, setup = wheel_options(Path(sys.argv[3]).resolve())
+        argv = options + argv
+        plugins.append(setup)
+    status = pytest.main(argv, plugins=plugins)
     try:
         Path(sys.argv[1]).write_text(json.dumps(vars(observer)), encoding="utf-8")
     except OSError as exc:

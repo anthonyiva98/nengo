@@ -189,6 +189,8 @@ def validate(work, tree, mode, wheel, args, row, report):
                 "-I",
                 CI / "observe.py",
                 report.folder / "observations.json",
+                mode,
+                tree,
                 "-c",
                 tree / "setup.cfg",
                 "-p",

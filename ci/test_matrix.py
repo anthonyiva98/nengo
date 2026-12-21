@@ -3,6 +3,7 @@
 import ast
 import io
 import json
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -300,3 +301,35 @@ class MatrixTests(unittest.TestCase):
             self.assertIn("SHA256 mismatch", stderr.getvalue())
             self.assertIn("source", stdout.getvalue())
             self.assertEqual(validate.call_args.args[2], "source")
+
+    def test_wheel_collection_root_and_isolation(self):
+        # Infrastructure checks use only the standard library.
+        pytest = SimpleNamespace(hookimpl=lambda **kwargs: lambda hook: hook)
+        with patch.dict(sys.modules, pytest=pytest):
+            options = runpy.run_path(str(matrix.CI / "observe.py"))["wheel_options"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            checkout = root / "checkout"
+            checkout.mkdir()
+            (checkout / "conftest.py").write_text("marker = 123")
+            env = root / "venv"
+            site = env / "site-packages"
+            package = SimpleNamespace(origin=str(site / "nengo" / "__init__.py"))
+            before = sys.path.copy()
+            with patch.object(sys, "prefix", str(env)), patch(
+                "importlib.util.find_spec", return_value=package
+            ):
+                args, plugin = options(checkout)
+                self.assertEqual(plugin.marker, 123)
+                self.assertEqual(sys.path, before)
+                self.assertEqual(args[:2], ["--rootdir", str(site)])
+                self.assertEqual(
+                    args[2:],
+                    [
+                        "--ignore", str(site / "nengo/tests/test_setup.py"),
+                        "--ignore", str(site / "nengo/tests/test_examples.py"),
+                    ],
+                )
+                package.origin = str(checkout / "nengo/__init__.py")
+                with self.assertRaisesRegex(RuntimeError, "isolated wheel"):
+                    options(checkout)
