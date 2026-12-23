@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
+OS_NAMES = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
 MODES = ("source", "wheel")
 
 
@@ -384,6 +385,14 @@ def cell(value):
     )
 
 
+def target_title(key):
+    match = re.match(r"([^-]+)-py(\d+\.\d+)-([^-]+)", key)
+    if not match:
+        return cell(key)
+    system, version, profile = match.groups()
+    return f"{cell(OS_NAMES.get(system, system))} Python {version} / {cell(profile.capitalize())}"
+
+
 def group_targets(report):
     groups = {}
     for key, pair in sorted(report["targets"].items()):
@@ -393,9 +402,7 @@ def group_targets(report):
             version = (int(major), int(minor))
         else:
             system, version, profile = key, (), "Other"
-        label = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}.get(
-            system, system
-        )
+        label = OS_NAMES.get(system, system)
         versions = {}
         for mode, job in pair.items():
             pins = sorted(
@@ -472,7 +479,7 @@ def installation_rows(rows, lines):
     return columns, failures
 
 
-def version_tables(report):
+def version_tables(report, *, compact=False):
     """Group matching environments, keeping dependency boundaries distinct."""
     groups = group_targets(report)
 
@@ -481,7 +488,14 @@ def version_tables(report):
     for (version, profile, deps), rows in sorted(groups.items()):
         if version != previous:
             title = "Python %d.%d" % version if version else "Other targets"
-            lines.extend([f"### {title}", ""])
+            if compact and previous is not None:
+                lines.extend(["</details>", ""])
+            heading = (
+                f"<details><summary>{title} - environment and test results</summary>"
+                if compact
+                else f"### {title}"
+            )
+            lines.extend([heading, ""])
             previous = version
         lines.extend(
             [
@@ -510,6 +524,8 @@ def version_tables(report):
                 )
                 lines.append(f"| `{cell(name)}` | {marks} |")
             lines.extend(["", "</details>", ""])
+    if compact and previous is not None:
+        lines.extend(["</details>", ""])
     return lines
 
 
@@ -573,7 +589,12 @@ def append_failure_details(lines, groups):
             ["", "<details><summary>Failure details and target IDs</summary>", ""]
         )
     for (key, status, stage, diagnostic, versions, failed), modes in groups.items():
-        lines.extend([f"### {cell(stage)} - {cell(status)} ({' + '.join(modes)})", ""])
+        lines.extend(
+            [
+                f"### {target_title(key)} / {cell(stage)} - {cell(status)} ({' + '.join(modes)})",
+                "",
+            ]
+        )
         if diagnostic:
             lines.extend(["    " + line for line in diagnostic.splitlines()])
             lines.append("")
@@ -596,33 +617,86 @@ def append_failure_details(lines, groups):
         lines.extend(["</details>", ""])
 
 
-def failure_summary(report):
-    """Lead with actionable failures. Retain complete timings in combined.json."""
+def compatibility_status(statuses):
+    """A failure takes precedence over missing evidence for another profile."""
+    if not statuses:
+        return "-"
+    if "failed" in statuses:
+        return "**FAIL**"
+    return "PASS" if statuses == {"passed"} else "INCOMPLETE"
+
+
+def compatibility_table(rows):
+    if not rows:
+        return []
+    systems = sorted({label for row in rows.values() for label, _ in row})
+    columns = [(label, mode) for label in systems for mode in MODES]
+    headers = [f"{cell(label)} {mode.title()}" for label, mode in columns]
     lines = [
-        (
-            "## Nengo CI - FAILED"
-            if report["status"] == "failed"
-            else "## Nengo CI - INCOMPLETE"
-        ),
+        "### Compatibility overview",
         "",
-        f"Commit `{cell(report['revision'] or 'unknown')[:12]}`",
-        "",
+        "| Python | " + " | ".join(headers) + " |",
+        "|---|" + ":---:|" * len(headers),
     ]
-    totals = report["pytest"]
-    lines += [
-        f"**{report['passed']} / {report['expected']} installations passed** | "
-        f"{totals.get('failures', 0)} failures | {totals.get('errors', 0)} errors | "
-        f"{report['simulations']} simulations passed",
-        "",
-    ]
-    groups, replay = group_failures(report)
-    if "static" in report["upstream"]:
-        status = report["upstream"]["static"]
-        hint = "" if status == "success" else " - see the Static checks job"
-        lines.extend([f"**Static checks** {cell(status)}{hint}", ""])
+    for version, row in sorted(rows.items()):
+        python = "%d.%d" % version if version else "-"
+        values = [compatibility_status(row.get(column)) for column in columns]
+        lines.append(f"| {python} | " + " | ".join(values) + " |")
+    lines.extend(
+        [
+            "",
+            "FAIL means at least one check failed. INCOMPLETE means evidence is missing. A dash means no check was planned.",
+            "",
+        ]
+    )
+    return lines
+
+
+def overview(report):
+    """Count installations separately from test results across environments."""
+    rows = {}
+    stages, cases = Counter(), Counter()
+    for (version, _, _), targets in group_targets(report).items():
+        for label, pair in targets:
+            row = rows.setdefault(version, {})
+            for mode, job in pair.items():
+                row.setdefault((label, mode), set()).add(job["status"])
+                if job["status"] != "passed":
+                    stages[job.get("stage") or job["status"]] += 1
+                cases.update(set(job.get("failures", [])))
+    lines = []
+    if stages:
+        lines += [
+            "**Affected installations by stage**  "
+            + " / ".join(
+                f"{cell(name)} ({count})" for name, count in stages.most_common()
+            ),
+            "",
+        ]
+    lines.extend(compatibility_table(rows))
+    if cases:
+        lines += [
+            "### Most frequent test failures and errors",
+            "",
+            "| Test ID | Affected installations |",
+            "|---|---:|",
+        ]
+        for name, count in sorted(cases.items(), key=lambda item: (-item[1], item[0]))[
+            :5
+        ]:
+            lines.append(f"| `{cell(name)}` | {count} |")
+        lines += [
+            "",
+            f"Showing {min(5, len(cases))} of {len(cases)} distinct JUnit IDs. See the Python sections for all results.",
+            "",
+        ]
+    return lines
+
+
+def append_issues(report, lines):
     unavailable = Counter(
         item["reason"]
-        for item in report["parity"].values()
+        for item in report.get("parity", {}).values()
         if item["status"] == "unavailable"
     )
     for reason, count in unavailable.items():
@@ -632,7 +706,7 @@ def failure_summary(report):
                 "",
             ]
         )
-    lines.extend(version_tables(report))
+
     for job, status in report["upstream"].items():
         if (
             job != "static"
@@ -650,15 +724,77 @@ def failure_summary(report):
             )
     for issue in report["errors"]:
         lines.append(f"- **Report error** `{cell(issue)}`")
-    for issue in report["run_errors"]:
+    for issue in report.get("run_errors", []):
         lines.append(f"- **Run error** `{cell(issue)}`")
-    lines.extend(["", *runtime_details(report)])
+
+
+def render(report, *, compact=False):
+    """Use the same evidence for the GitHub summary and downloadable report."""
+    totals = report["pytest"]
+    lines = [
+        f"## Nengo CI - {cell(report['status'].upper())}",
+        "",
+        f"Commit `{cell(report['revision'] or 'unknown')[:12]}`",
+        "",
+        f"**{report['passed']} / {report['expected']} installations passed** | "
+        f"{totals.get('failures', 0)} pytest failures | {totals.get('errors', 0)} errors | "
+        f"{totals.get('skipped', 0)} skipped | {totals.get('tests', 0)} pytest results",
+        "",
+    ]
+    if "static" in report["upstream"]:
+        status = report["upstream"]["static"]
+        hint = "" if status == "success" else " - see the Static checks job"
+        lines.extend([f"**Static checks** {cell(status)}{hint}", ""])
+    groups, replay = group_failures(report)
+    append_issues(report, lines)
+    lines.extend(["", *overview(report)])
+    lines.extend(version_tables(report, compact=compact))
+    if report["observations"]:
+        lines.extend(["<details><summary>Source and wheel differences</summary>", ""])
+        lines.extend(f"- {cell(note)}" for note in report["observations"])
+        lines.extend(["", "</details>", ""])
+    if compact and report["status"] != "passed":
+        lines.extend(runtime_details(report))
     append_failure_details(lines, groups)
+    if not compact or report["status"] == "passed":
+        lines.extend(
+            [
+                "",
+                "<details><summary>Runtime results and stage times</summary>",
+                "",
+                "| Target | Install | Result | Python | NumPy | Simulation | pytest | Runner time |",
+                "|---|---|---|---|---|---|---|---:|",
+            ]
+        )
+        commands, timings = installation_details(report, lines)
+        if report["status"] == "passed":
+            replay = commands
+        if timings:
+            lines.extend(
+                [
+                    "",
+                    "| Target / install | Runtime install | Test dependencies | pytest |",
+                    "|---|---:|---:|---:|",
+                    *timings,
+                ]
+            )
+        lines.extend(
+            [
+                "",
+                "Times exclude shared build, snapshot, hosted setup and uploads.",
+                "",
+                "</details>",
+            ]
+        )
     if replay:
         lines.extend(
             [
                 "",
-                "<details><summary>Reproduce affected checks</summary>",
+                (
+                    "<details><summary>Reproduce checks</summary>"
+                    if report["status"] == "passed"
+                    else "<details><summary>Reproduce affected checks</summary>"
+                ),
                 "",
                 "Use the same OS and commit. Latest resolves packages again, so check versions against dependencies.txt.",
                 "Extract the distributions artifact into `dist/` for commands using `--wheel`.",
@@ -751,77 +887,6 @@ def installation_details(report, lines):
     return replay, timings
 
 
-def render(report):
-    if report["status"] != "passed":
-        return failure_summary(report)
-    lines = [
-        f"## Nengo CI - {report['status'].upper()}",
-        "",
-        f"Commit `{cell(report['revision'] or 'unknown')[:12]}`",
-        "",
-        f"**{report['passed']} / {report['expected']} installations passed**",
-        "",
-    ]
-    counts = report["pytest"]
-    lines += [
-        f"Runtime simulations passed **{report['simulations']}** / "
-        f"pytest results **{counts.get('tests', 0)}** "
-        f"({counts.get('failures', 0)} failed, {counts.get('errors', 0)} errors, "
-        f"{counts.get('skipped', 0)} skipped) / "
-        f"Observations **{len(report['observations'])}**",
-        "",
-    ]
-    if report["upstream"]:
-        lines += [
-            " / ".join(
-                f"{cell(k)} **{cell(v)}**" for k, v in report["upstream"].items()
-            ),
-            "",
-        ]
-    lines += [
-        "",
-        *version_tables(report),
-        "<details><summary>Installation details and runtime</summary>",
-        "",
-        "| Target | Install | Result | Python | NumPy | Simulation | pytest | Runner time |",
-        "|---|---|---|---|---|---|---|---:|",
-    ]
-    replay, timings = installation_details(report, lines)
-    lines += [
-        "",
-        "Installation times exclude shared build, snapshot, hosted setup and uploads.",
-        "",
-    ]
-    lines.extend(["</details>", ""])
-    if report["observations"]:
-        lines += ["", "### Differences to investigate", ""] + [
-            f"- {cell(n)}" for n in report["observations"]
-        ]
-    if timings:
-        lines += [
-            "",
-            "<details><summary>Selected stage times</summary>",
-            "",
-            "| Target / install | Runtime install | Test dependencies | pytest |",
-            "|---|---:|---:|---:|",
-            *timings,
-            "",
-            "</details>",
-        ]
-    if replay:
-        lines += [
-            "",
-            "<details><summary>Reproduce on the matching OS</summary>",
-            "",
-            "Use the recorded revision. For commands with `--wheel`, extract the distributions artifact into `dist/` first.",
-            "Unpinned dependencies may change. Compare inventories in the original reports.",
-            "",
-            *replay,
-            "</details>",
-        ]
-    return "\n".join(lines) + "\n"
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reports", type=Path, required=True)
@@ -861,6 +926,7 @@ def main():
     md = render(report)
     (args.output / "combined.md").write_text(md, encoding="utf-8")
     if args.github:
+        md = render(report, compact=True)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
             stream.write(
                 md

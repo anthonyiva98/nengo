@@ -346,8 +346,14 @@ test outputs are temporary. Use a different absolute report path for each run.
 
 ## Reading the combined report
 
-Start on the GitHub run Summary page. The final job lists upstream results,
-installation outcomes, failed stages, JUnit failures and selected timings.
+Start on the GitHub run Summary page. Each cell combines all profiles and
+dependency policies for one Python version, OS and installation mode.
+PASS requires every planned installation to pass. Any failure gives FAIL.
+Otherwise missing or blocked results give INCOMPLETE. A dash means no
+installation was planned. Each exact JUnit failure or error ID counts
+once per affected installation in the five most frequent results. Expand a
+Python section for individual environments, dependency versions and test IDs.
+The downloadable Markdown expands the Python sections and includes stage times.
 Expand the reproduction section for commands. Use the original job logs for
 setup failures and the individual report artifacts for detailed evidence.
 The `combined-report-<attempt>` artifact contains `combined.md` and

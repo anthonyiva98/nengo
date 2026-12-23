@@ -207,6 +207,48 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(result["status"], "incomplete")
         self.assertEqual(result["passed"], 0)
 
+    def test_summary_limits_repeated_failures(self):
+        for mode in aggregate.MODES:
+            self.write(mode, status="failed")
+        report = aggregate.collect(self.root)
+        for job in report["targets"]["target-1"].values():
+            job["failures"] = [f"case{i}" for i in range(7)]
+        md = aggregate.render(report, compact=True)
+        self.assertIn("Showing 5 of 7", md)
+        self.assertIn("| `case0` | 2 |", md)
+        self.assertIn("`case6`", md)
+        self.assertEqual(md.count("<details>"), md.count("</details>"))
+
+    def test_pass_summary(self):
+        self.write("source")
+        report = aggregate.collect(self.root)
+        md = aggregate.render(report, compact=True)
+        self.assertIn("Commit `abcdef`", md)
+        self.assertIn("Runtime results and stage times", md)
+        self.assertIn("<summary>Reproduce checks", md)
+        self.assertNotIn("Most frequent", md)
+        self.assertIn("| PASS | - |", md)
+
+    def test_compatibility_overview(self):
+        passed = dict(status="passed")
+        targets = {
+            "linux-py3.13-basic-a": dict(source=passed, wheel=passed),
+            "linux-py3.13-full-b": dict(
+                source=dict(status="failed"), wheel=dict(status="blocked")
+            ),
+            "linux-py3.13-full-c": dict(source=dict(status="missing")),
+            "windows-py3.8-full-d": dict(source=passed, wheel=passed),
+        }
+        md = "\n".join(aggregate.overview(dict(targets=targets)))
+        self.assertIn("| 3.8 | - | - | PASS | PASS |", md)
+        self.assertIn("| 3.13 | **FAIL** | INCOMPLETE | - | - |", md)
+        self.assertLess(md.index("3.8"), md.index("3.13"))
+        self.assertNotIn("macOS", md)
+        del targets["windows-py3.8-full-d"]
+        self.assertNotIn(
+            "Windows", "\n".join(aggregate.overview(dict(targets=targets)))
+        )
+
     def test_pair(self):
         self.write("source")
         self.write("wheel")
@@ -295,7 +337,13 @@ class AggregateTests(unittest.TestCase):
             with patch("builtins.print"):
                 self.assertEqual(aggregate.main(), 0)
         text = page.read_text(encoding="utf-8")
-        self.assertEqual(text, (out / "combined.md").read_text(encoding="utf-8"))
+        download = (out / "combined.md").read_text(encoding="utf-8")
+        self.assertIn("### Other targets", download)
+        self.assertIn("Runtime results and stage times", download)
+        self.assertIn("<summary>Other targets - environment", text)
+        self.assertIn("<summary>Reproduce affected checks", text)
+        self.assertIn("Runtime results and execution times", text)
+        self.assertNotIn("<details open", text)
         self.assertIn("suite.broken", text)
         self.assertIn("pytest - failed", text)
         self.assertNotIn("Runtime simulations", text)
