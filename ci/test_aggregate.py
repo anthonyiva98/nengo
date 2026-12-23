@@ -2,10 +2,10 @@
 
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import aggregate
@@ -292,6 +292,18 @@ class AggregateTests(unittest.TestCase):
 
     def test_sensitive_exception(self):
         self.assertIsNone(aggregate.diagnostic("ValueError: token=private", "pytest"))
+
+    def test_static_result_is_independent_of_installations(self):
+        for mode in aggregate.MODES:
+            self.write(mode)
+        for status in ("success", "failure"):
+            result = aggregate.collect(self.root, self.plan, {"static": status})
+            self.assertEqual(result["passed"], 2)
+            self.assertEqual(
+                result["status"], "passed" if status == "success" else "failed"
+            )
+            self.assertIn("static", aggregate.render(result).lower())
+            self.assertEqual(aggregate.exit_code(result, True), 0)
 
     def test_failed_infrastructure(self):
         self.write("source")

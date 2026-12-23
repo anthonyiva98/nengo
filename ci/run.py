@@ -9,13 +9,13 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
+from pathlib import Path
 
 import matrix
 from reporting import Report

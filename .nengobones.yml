@@ -208,6 +208,11 @@ docs_conf_py:
 
 ci_scripts:
   - template: static
+    # The shared script checks the package. Include the CI Python files too.
+    post_commands:
+      - black --check ci
+      - isort --check ci
+      - flake8 ci
   - template: test
     pip_install:
       - $NUMPY

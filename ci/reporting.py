@@ -4,17 +4,17 @@ The launcher owns the report. Target interpreters only need to run the
 installation checks and tests.
 """
 
-from collections import Counter
-from contextlib import contextmanager
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import platform
 import subprocess
 import sys
 import tempfile
-from time import perf_counter
 import xml.etree.ElementTree as ET
+from collections import Counter
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from time import perf_counter
 
 
 def stamp():
@@ -57,7 +57,12 @@ class Report:
             for j, mode in enumerate(modes):
                 job = i * len(modes) + j + 1
                 names = ["verify wheel"] if mode == "wheel" else []
-                names += ["create environment", "runtime install", "runtime checks", "simulation"]
+                names += [
+                    "create environment",
+                    "runtime install",
+                    "runtime checks",
+                    "simulation",
+                ]
                 if row["profile"] != "runtime":
                     names += ["test dependencies", "dependency checks", "pytest"]
                 names.append("environment cleanup")
@@ -185,7 +190,7 @@ class Report:
                 totals[event["name"]] += event["seconds"]
             if "label" in record:
                 lines.append(
-                    f"{record['label']:<32} {record['status']:<12} {record['seconds']:7.1f}s  {record.get('failed_stage','')}"
+                    f"{record['label']:<32} {record['status']:<12} {record['seconds']:7.1f}s  {record.get('failed_stage', '')}"
                 )
         self.data["stage_seconds"] = {k: round(v, 3) for k, v in totals.most_common()}
         lines.extend(["", "Cumulative stage times, longest first"])

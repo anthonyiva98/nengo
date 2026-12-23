@@ -6,8 +6,9 @@ by pytest without maintaining a second copy of the simulation.
 
 import unittest
 
-import nengo
 import numpy as np
+
+import nengo
 
 
 class RuntimeTest(unittest.TestCase):

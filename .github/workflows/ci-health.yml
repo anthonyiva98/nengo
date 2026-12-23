@@ -10,13 +10,28 @@ permissions:
 jobs:
   setup:
     name: Setup
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch'
+    if: &run_health >-
+      ${{ github.repository == 'anthonyiva98/nengo'
+          && (github.event_name == 'workflow_dispatch'
           || (github.event.action == 'labeled' && github.event.label.name == 'run-health')
-          || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'run-health')) }}
+          || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'run-health'))) }}
     uses: ./.github/workflows/ci-setup.yml
     with:
       selection: &selection health
+
+  # Run in parallel with Setup. Only Report waits for this job.
+  static:
+    name: Static checks
+    if: *run_health
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The generated gitlint check compares commits against origin/main.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/static
 
   source:
     name: Source
@@ -42,7 +57,7 @@ jobs:
 
   report:
     name: Report
-    needs: [setup, source, wheel]
+    needs: [setup, static, source, wheel]
     if: ${{ !cancelled() && needs.setup.result != 'skipped' }}
     uses: ./.github/workflows/ci-report.yml
     with:

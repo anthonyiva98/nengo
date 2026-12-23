@@ -9,8 +9,9 @@ import sys
 from importlib.metadata import distributions
 from pathlib import Path
 
-import nengo
 import numpy
+
+import nengo
 
 
 def main(version, mode, root, pin, profile):

@@ -1,13 +1,13 @@
 """Combine one run's installation reports into Markdown and JSON (Python 3.11+)."""
 
 import argparse
-from collections import Counter
 import html
 import json
 import os
-from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
+from pathlib import Path
 
 MODES = ("source", "wheel")
 
@@ -529,6 +529,10 @@ def failure_summary(report):
                         "",
                     ]
                 )
+    if "static" in report["upstream"]:
+        status = report["upstream"]["static"]
+        hint = "" if status == "success" else " - see the Static checks job"
+        lines.extend([f"**Static checks** {cell(status)}{hint}", ""])
     unavailable = Counter(
         item["reason"]
         for item in report["parity"].values()
@@ -543,11 +547,15 @@ def failure_summary(report):
         )
     lines.extend(version_tables(report))
     for job, status in report["upstream"].items():
-        if status != "success" and (
-            job not in MODES
-            or not any(
-                pair.get(job, {}).get("status") != "passed"
-                for pair in report["targets"].values()
+        if (
+            job != "static"
+            and status != "success"
+            and (
+                job not in MODES
+                or not any(
+                    pair.get(job, {}).get("status") != "passed"
+                    for pair in report["targets"].values()
+                )
             )
         ):
             lines.append(
@@ -629,9 +637,9 @@ def render(report):
     counts = report["pytest"]
     lines += [
         f"Runtime simulations passed **{report['simulations']}** / "
-        f"pytest results **{counts.get('tests',0)}** "
-        f"({counts.get('failures',0)} failed, {counts.get('errors',0)} errors, "
-        f"{counts.get('skipped',0)} skipped) / "
+        f"pytest results **{counts.get('tests', 0)}** "
+        f"({counts.get('failures', 0)} failed, {counts.get('errors', 0)} errors, "
+        f"{counts.get('skipped', 0)} skipped) / "
         f"Observations **{len(report['observations'])}**",
         "",
     ]

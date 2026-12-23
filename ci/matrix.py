@@ -6,10 +6,10 @@ export a GitHub Actions matrix or refresh the compatibility tables.
 
 import argparse
 import json
-from pathlib import Path
 import re
 import sys
 import tomllib
+from pathlib import Path
 
 CI = Path(__file__).resolve().parent
 PROFILES = ("runtime", "basic", "full")

@@ -2,13 +2,13 @@
 
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime
+from pathlib import Path
 
 from reporting import Report
 
@@ -83,7 +83,9 @@ class ReportTests(unittest.TestCase):
         log.set_plan([{"profile": "full"}] * 3, ["wheel", "source"])
         # Snapshot, build and cleanup plus three pairs of 9 wheel and 8 source stages.
         self.assertEqual(len(log.plan), 54)
-        self.assertEqual(log.plan[1, "test dependencies"], (8, " [job 1/6 | stage 6/9]"))
+        self.assertEqual(
+            log.plan[1, "test dependencies"], (8, " [job 1/6 | stage 6/9]")
+        )
         self.assertEqual(log.plan[6, "pytest"], (52, " [job 6/6 | stage 7/8]"))
         self.assertEqual(log.plan[0, "workspace cleanup"][0], 54)
 
@@ -100,7 +102,9 @@ class ReportTests(unittest.TestCase):
                     with log.stage("environment cleanup"):
                         pass
         text = (log.path / "source/run.log").read_text()
-        self.assertIn("[step 6/7] [job 1/1 | stage 5/5] Starting environment cleanup", text)
+        self.assertIn(
+            "[step 6/7] [job 1/1 | stage 5/5] Starting environment cleanup", text
+        )
         self.assertEqual(self.read()["jobs"][0]["status"], "failed")
 
     def test_blocked_job_progress(self):

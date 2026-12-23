@@ -200,7 +200,7 @@ such as quick. Experimental interpreters remain preview only.
 
 Workflow selections own their version policy. Use quick or all to override it.
 Every installation first runs the NumPy-only checks. Basic and Full then run
-the default pytest suite. Static checks, coverage and docs remain to migrate.
+the default pytest suite. Coverage and documentation builds remain to migrate.
 The original workflow is archived in .github/legacy on this fork. No validation job publishes packages.
 
 Infrastructure checks, matrix selection and the distribution build run
@@ -210,6 +210,16 @@ distribution and verifies its SHA-256. Download the source and wheel reports
 from the run page within seven days. If setup failed before a report was
 created, inspect the failed step log. No publishing or deployment is involved.
 The fork guard and trigger are temporary. Review both before upstream use.
+
+### Static checks
+
+PR, Health and Release run one independent Ubuntu job alongside Setup.
+It checks out full history for gitlint and runs NengoBones generation,
+file verification and the static script configured in `.nengobones.yml`.
+The script also runs Black, isort and Flake8 on `ci/`. A generated file
+mismatch fails the job even if the remaining checks pass. See the Static
+checks log for individual findings. Dependency discovery omits this job.
+The combined report includes the static outcome separately from installations.
 
 ### How validation passes data between jobs
 
@@ -222,6 +232,8 @@ flowchart TD
     push[Workflow entry] --> select
     push --> infrastructure[Infrastructure checks]
     push --> sdist
+    push --> static[Static checks when enabled]
+    static -->|Status| summary
     subgraph plan[Select compatibility targets]
         config[matrix.toml] --> select[matrix.py with workflow selection]
         select --> rows[Export JSON include array]
