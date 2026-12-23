@@ -1,0 +1,47 @@
+name: Internal - Static checks
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: Verify generated files and run lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The generated gitlint check compares commits against origin/main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Call NengoBones directly. A local composite wrapper caused its
+      # installer to use the caller's branch instead of the action ref.
+      - name: Set up Python for static checks
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          # The current docformatter imports lib2to3, absent in Python 3.13.
+          python-version: "3.12"
+
+      # The action generates scripts before checking tracked files. A stale
+      # generated file should not prevent us from seeing lint failures too.
+      - name: Generate scripts and check tracked files
+        id: generated
+        continue-on-error: true
+        uses: nengo/nengo-bones/actions/generate-and-check@main
+
+      - name: Run static checks
+        if: steps.generated.outputs.scripts-dir != ''
+        uses: nengo/nengo-bones/actions/run-script@main
+        with:
+          name: static
+          scripts-dir: ${{ steps.generated.outputs.scripts-dir }}
+
+      - name: Preserve generation failures
+        if: ${{ !cancelled() && (steps.generated.outcome != 'success' || steps.generated.outputs.scripts-dir == '') }}
+        shell: bash
+        run: |
+          echo "::error::NengoBones generation or file checks failed. See the generation step."
+          exit 1
