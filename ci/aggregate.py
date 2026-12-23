@@ -583,7 +583,7 @@ def runtime_details(report):
     return lines + ["", "</details>", ""]
 
 
-def group_failures(report):
+def group_failures(report, *, compact=True):
     groups, replay = {}, []
     for key, pair in sorted(report["targets"].items()):
         for mode in MODES:
@@ -591,6 +591,12 @@ def group_failures(report):
                 continue
             job = pair[mode]
             if job["status"] == "passed":
+                continue
+            if (
+                not compact
+                and job.get("case_problems")
+                and job.get("stage") == "pytest"
+            ):
                 continue
             stage = job.get("stage") or "unknown stage"
             versions = [f"Python {job['python']}"] if job.get("python") else []
@@ -654,38 +660,113 @@ def append_failure_details(lines, groups):
         lines.extend(["</details>", ""])
 
 
-def case_diagnostics(report):
-    """Group by test, outcome and message while retaining every traceback."""
+def failure_key(item):
+    """Normalize install prefixes only for grouping. Keep all original frames."""
+    test, message = item["test"], item["message"]
+    trace = item["traceback"].replace("\\", "/")
+    package = test.partition(".")[0]
+    frames = re.findall(r"^([^\n]+?\.py:\d+):(?:\s|$)", trace, re.M)
+    prefix = package + "/"
+    location = next(
+        (
+            prefix + path.rsplit("/" + prefix, 1)[-1]
+            for frame in reversed(frames)
+            if "/" + prefix in (path := "/" + frame.strip())
+        ),
+        None,
+    )
+    match = re.match(r"(?:[\w.]+\.)?([A-Z]\w*)(?::|$)", message)
+    exception = match[1] if match else None
+    if message.startswith("assert "):
+        exception = "AssertionError"
+    if not package or not location or not exception:
+        return (test, item["kind"], message, False)
+    return (location, item["kind"], exception, True)
+
+
+def failure_groups(report):
     groups = {}
     for key, pair in sorted(report["targets"].items()):
-        for mode, job in pair.items():
+        for mode, job in sorted(pair.items()):
             for item in job.get("case_problems", []):
-                signature = (item["test"], item["kind"], item["message"])
-                groups.setdefault(signature, []).append((key, mode, item["traceback"]))
+                group = groups.setdefault(failure_key(item), {})
+                group.setdefault((key, mode), []).append(item)
+    return sorted(groups.items(), key=lambda g: (-sum(map(len, g[1].values())), g[0]))
+
+
+def investigation(lines, records, report):
+    """Keep tests, individual traces and the recorded command together."""
+    for (key, mode), items in records.items():
+        job = report["targets"][key][mode]
+        title = f"{target_title(key)} / {cell(mode)} / NumPy {cell(job.get('numpy') or '-')}"
+        lines.extend(
+            [
+                f"<details><summary>{title} ({len(items)})</summary>",
+                "",
+                f"Target `{cell(key)}`",
+                "",
+            ]
+        )
+        for item in items:
+            lines.extend([f"**Test** `{cell(item['test'])}`", ""])
+            for text in (item["message"], item["traceback"]):
+                if text:
+                    lines.extend("    " + line for line in text.splitlines())
+                    lines.append("")
+            if not item["message"] and not item["traceback"]:
+                lines.extend(["See the original pytest.xml and run.log.", ""])
+        if job.get("reproduce"):
+            command = " ".join(job["reproduce"].splitlines())
+            lines.extend(["**Replay this installation**", "", "    " + command, ""])
+        lines.extend(["</details>", ""])
+
+
+def case_diagnostics(report):
+    groups = failure_groups(report)
     if not groups:
         return []
-    lines = ["### Test exceptions and tracebacks", ""]
-    for (test, kind, message), records in sorted(groups.items()):
-        lines.extend(
-            [f"<details><summary>{cell(test)} - {kind} ({len(records)})</summary>", ""]
+    lines = [
+        "### Test failure groups",
+        "",
+        "Grouped by the last matching package frame and exception type. Shared locations can have different causes. Unrecognized failures retain their test IDs.",
+        "",
+        "| Group | Location or test | Exception or outcome | Records | Installations |",
+        "|---|---|---|---:|---:|",
+    ]
+    sections = []
+    for number, ((location, kind, reason, matched), records) in enumerate(groups, 1):
+        items = [item for batch in records.values() for item in batch]
+        label = reason if matched else kind
+        lines.append(
+            f"| {number} | `{cell(location)}` | {cell(label)} | {len(items)} | {len(records)} |"
         )
-        lines.extend("    " + line for line in message.splitlines())
-        lines.append("")
-        for key, mode, trace in records:
-            title = f"{target_title(key)} / {cell(mode)}"
-            lines.extend(
-                [
-                    f"<details><summary>{title}</summary>",
-                    "",
-                    f"Target `{cell(key)}`",
-                    "",
-                ]
-            )
-            trace = trace or "No traceback in pytest.xml. See the installation log."
-            lines.extend("    " + line for line in trace.splitlines())
-            lines.extend(["", "</details>", ""])
-        lines.extend(["</details>", ""])
-    return lines
+        sections.extend(
+            [
+                f"<details><summary>{number}. {cell(location)} - {cell(label)}</summary>",
+                "",
+            ]
+        )
+        for message in dict.fromkeys(
+            item["message"] for item in items if item["message"]
+        ):
+            sections.extend("    " + line for line in message.splitlines())
+            sections.append("")
+        counts = Counter(item["test"] for item in items)
+        sections.extend(
+            f"- `{cell(test)}` ({count})" for test, count in counts.most_common()
+        )
+        sections.append("")
+        investigation(sections, records, report)
+        sections.extend(["</details>", ""])
+    return (
+        lines
+        + [
+            "",
+            "Expand a group, then an installation for the traceback and full replay command. Use the recorded commit and OS. Extract distributions into `dist/` for wheel checks.",
+            "",
+        ]
+        + sections
+    )
 
 
 def compatibility_status(statuses):
@@ -799,6 +880,87 @@ def append_issues(report, lines):
         lines.append(f"- **Run error** `{cell(issue)}`")
 
 
+def technical_overview(report):
+    lines = ["### Validation overview", "", "| Component | Result |", "|---|---|"]
+    for key, status in report["upstream"].items():
+        lines.append(f"| {cell(key.capitalize())} | {cell(status)} |")
+    lines.append(
+        f"| Runtime simulations | {report['simulations']} / {report['expected']} passed |"
+    )
+    stages = Counter(
+        job.get("stage") or job["status"]
+        for pair in report["targets"].values()
+        for job in pair.values()
+        if job["status"] != "passed"
+    )
+    lines.append("")
+    lines.extend(
+        f"- {cell(stage)}: {count} affected installation(s)"
+        for stage, count in stages.most_common()
+    )
+    return lines + [""]
+
+
+def comparison_table(report):
+    rows = []
+    for target, pair in sorted(report.get("parity", {}).items()):
+        if pair["status"] != "compared":
+            rows.append(
+                f"| `{cell(target)}` | {cell(pair['status'])} | - | - | - | - | - |"
+            )
+            continue
+        values = [
+            pair["matched"],
+            len(pair["source_only"]),
+            len(pair["wheel_only"]),
+            len(pair["outcomes"]),
+        ]
+        for field in ("seed", "rc"):
+            obs = pair[field]
+            values.append(f"{len(obs['different'])} / {obs['observed_both']}")
+        rows.append(f"| `{cell(target)}` | " + " | ".join(map(str, values)) + " |")
+    if not rows:
+        return []
+    return [
+        "### Source and wheel comparison",
+        "",
+        "Seed and configuration columns show differences / cases observed in both modes. Differences include one-sided captures. See `parity` in combined.json for individual IDs.",
+        "",
+        "| Target | Matched | Source only | Wheel only | Outcome differences | Seed | Configuration |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+        *rows,
+        "",
+    ]
+
+
+def render_checks(report, compact, lines):
+    groups, replay = group_failures(report, compact=compact)
+    static = render_static(report.get("static"), compact, cell)
+    if compact:
+        lines.extend(static)
+        append_issues(report, lines)
+        lines.extend(["", *overview(report)])
+    else:
+        lines.extend(technical_overview(report))
+        append_issues(report, lines)
+        lines.extend(case_diagnostics(report))
+        append_failure_details(lines, groups)
+        lines.extend(static)
+        lines.extend(["### Compatibility by environment", ""])
+    lines.extend(version_tables(report, compact=compact))
+    if not compact:
+        lines.extend(comparison_table(report))
+    if report["observations"]:
+        lines.extend(["<details><summary>Source and wheel differences</summary>", ""])
+        lines.extend(f"- {cell(note)}" for note in report["observations"])
+        lines.extend(["", "</details>", ""])
+    if compact:
+        if report["status"] != "passed":
+            lines.extend(runtime_details(report))
+        append_failure_details(lines, groups)
+    return replay
+
+
 def render(report, *, compact=False):
     """Use the same evidence for the GitHub summary and downloadable report."""
     totals = report["pytest"]
@@ -812,24 +974,11 @@ def render(report, *, compact=False):
         f"{totals.get('skipped', 0)} skipped | {totals.get('tests', 0)} pytest results",
         "",
     ]
-    if "static" in report["upstream"]:
+    if compact and "static" in report["upstream"]:
         status = report["upstream"]["static"]
         hint = "" if status == "success" else " - see the Static checks job"
         lines.extend([f"**Static checks** {cell(status)}{hint}", ""])
-    groups, replay = group_failures(report)
-    lines.extend(render_static(report.get("static"), compact, cell))
-    append_issues(report, lines)
-    lines.extend(["", *overview(report)])
-    lines.extend(version_tables(report, compact=compact))
-    if report["observations"]:
-        lines.extend(["<details><summary>Source and wheel differences</summary>", ""])
-        lines.extend(f"- {cell(note)}" for note in report["observations"])
-        lines.extend(["", "</details>", ""])
-    if compact and report["status"] != "passed":
-        lines.extend(runtime_details(report))
-    if not compact:
-        lines.extend(case_diagnostics(report))
-    append_failure_details(lines, groups)
+    replay = render_checks(report, compact, lines)
     if not compact or report["status"] == "passed":
         lines.extend(
             [

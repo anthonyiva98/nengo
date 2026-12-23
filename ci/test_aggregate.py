@@ -291,6 +291,53 @@ class AggregateTests(unittest.TestCase):
         self.assertNotIn("captured output", technical)
         self.assertNotIn("first trace", aggregate.render(report, compact=True))
 
+    def test_failure_keys(self):
+        item = dict(
+            test="demo.tests.test_one",
+            kind="failure",
+            message="ValueError: invalid",
+            traceback="demo/core.py:72: in step",
+        )
+        key = aggregate.failure_key(item)
+        self.assertEqual(key[0], "demo/core.py:72")
+        other = dict(
+            item,
+            test="demo.tests.test_two",
+            traceback=r"wheel\Lib\site-packages\demo\core.py:72: in step",
+        )
+        self.assertEqual(key, aggregate.failure_key(other))
+        for change in [
+            dict(message="TypeError: invalid"),
+            dict(traceback="demo/core.py:73: in step"),
+            dict(kind="error"),
+            dict(traceback="elsewhere/core.py:72: in step"),
+        ]:
+            self.assertNotEqual(key, aggregate.failure_key(dict(item, **change)))
+        self.assertNotEqual(
+            aggregate.failure_key(dict(item, traceback="")),
+            aggregate.failure_key(dict(other, traceback="")),
+        )
+
+    def test_group_retains_all_occurrences(self):
+        for mode in aggregate.MODES:
+            self.write(mode, status="failed")
+        report = aggregate.collect(self.root)
+        for mode, job in report["targets"]["target-1"].items():
+            job["case_problems"] = [
+                dict(
+                    test="demo.test_case",
+                    kind="failure",
+                    message="KeyError: missing",
+                    traceback=f"demo/model.py:12: in {mode}",
+                )
+            ] * 2
+        md = aggregate.render(report)
+        self.assertIn("| `demo/model.py:12` | KeyError | 4 | 2 |", md)
+        for mode in aggregate.MODES:
+            self.assertEqual(md.count(f"demo/model.py:12: in {mode}"), 2)
+            self.assertIn(f"python ci/run.py --install {mode}", md)
+        self.assertNotIn("Test failure groups", aggregate.render(report, compact=True))
+
     def test_case_excerpt(self):
         self.assertNotIn(
             "private-value", aggregate.case_excerpt("token=private-value", 600)
