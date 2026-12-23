@@ -14,7 +14,8 @@ import tomllib
 CI = Path(__file__).resolve().parent
 PROFILES = ("runtime", "basic", "full")
 STRATEGIES = ("reference", "minimum", "latest")
-SELECTIONS = ("pilot", "quick", "pr", "all", "experimental")
+WORKFLOWS = ("pr", "health", "release", "dependencies")
+SELECTIONS = WORKFLOWS + ("smoke", "quick", "extended", "all", "experimental")
 SYSTEMS = ("linux", "windows", "macos")
 TOOLS = ("pytest", "matplotlib", "scipy", "scikit-learn")
 
@@ -65,7 +66,7 @@ def load(path=CI / "matrix.toml"):
     for name, allowed in (
         ("platforms", SYSTEMS),
         ("quick", supported),
-        ("pr", supported),
+        ("extended", supported),
     ):
         values = data[name]
         require(
@@ -140,9 +141,45 @@ def target(data, py, system, profile, strategy="reference", numpy=None, reason="
     return dict(python=py, os=system, profile=profile, pins=constraints, reason=reason)
 
 
+def workflow_plan(data, selection):
+    """Reuse the existing rows. A release includes dependency checks exactly once."""
+
+    def hosted(name, strategy="reference"):
+        return [
+            row
+            for row in plan(data, name, strategy)
+            if row["os"] in ("linux", "windows")
+        ]
+
+    if selection == "pr":
+        return hosted("quick")
+    reference = hosted("all")
+    if selection == "health":
+        return [
+            row
+            for row in reference
+            if row["os"] == "linux" or row["python"] in data["quick"]
+        ]
+    # Fixed boundaries are already in the release reference plan.
+    discovery = [
+        row for strategy in ("minimum", "latest") for row in hosted("quick", strategy)
+    ]
+    if selection == "release":
+        rows = reference + discovery
+    else:
+        rows = [row for row in reference if row.get("boundary")] + discovery
+    require(len({row["job"] for row in rows}) == len(rows), "Duplicate workflow job")
+    return rows
+
+
 def plan(data, selection, strategy="reference"):
     """Expand one selection into the same job records for local and hosted runs."""
-    if selection == "pilot":
+    if selection in WORKFLOWS:
+        require(
+            strategy == "reference", "Workflow selections define their own versions"
+        )
+        return workflow_plan(data, selection)
+    if selection == "smoke":
         rows = [
             r
             for r in plan(data, "all", strategy)
@@ -184,7 +221,7 @@ def plan(data, selection, strategy="reference"):
             reason="Optional dependency fallback",
         )
     )
-    if selection in ("pr", "all"):
+    if selection in ("extended", "all"):
         for item in data["boundary"]:
             py = item["python"]
             # A boundary can name a per-Python field or give an exact version.
@@ -192,6 +229,7 @@ def plan(data, selection, strategy="reference"):
             row = target(
                 data, py, "linux", item["profile"], "reference", pin, item["reason"]
             )
+            row["boundary"] = True
             rows.append(row)
     seen = set()
     unique = []
@@ -264,14 +302,18 @@ def summary(data):
         )
     ]
     counts = []
-    for name in ("pilot", "quick", "pr", "all"):
+    for name in WORKFLOWS:
+        rows = plan(data, name)
+        versions = [py for py in data["python"] if any(r["python"] == py for r in rows)]
+        counts.append([name, ", ".join(versions), len(rows), 2 * len(rows)])
+    for name in ("smoke", "quick", "extended", "all"):
         total = len(plan(data, name))
-        versions = {"pilot": [data["reference"]], "all": data["python"]}.get(
+        versions = {"smoke": [data["reference"]], "all": data["python"]}.get(
             name, data.get(name)
         )
         counts.append([name, ", ".join(versions), total, 2 * total])
     sections.append(
-        table(["Selection", "Base Python versions", "Jobs", "Installations"], counts)
+        table(["Selection", "Python versions", "Jobs", "Installations"], counts)
     )
     sections.append(
         table(

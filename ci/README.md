@@ -14,7 +14,7 @@ when replaying them on this revision.
 1. `main()` reads the arguments. It asks `matrix.py` to resolve the requested
    jobs from `matrix.toml` and filters them to the host OS. A dry run stops here.
 2. `execute()` snapshots tracked files and prepares a wheel if requested.
-   Local runs can build once for several jobs. The pilot builds in a separate
+   Local runs can build once for several jobs. The workflow builds in a separate
    job and passes the wheel and its checksum to the runner.
 3. `validate()` creates a fresh environment for each target and installation
    method. It runs `check_install.py` and `test_runtime.py` inside that
@@ -32,7 +32,7 @@ unittest in the infrastructure job. These checks need no Nengo installation.
    failure with the same Python, NumPy, profile and installation mode. Remove
    the pytest filter to exercise the default suite.
 2. For a compatibility change, edit **ci/matrix.toml**. Add candidates with
-   evidence for the intended OS and architecture. Review Quick and PR membership,
+   evidence for the intended OS and architecture. Review Quick and Extended membership,
    boundary checks, and any platform constraint with its removal condition.
    Review the generated diff before describing a target as supported.
 3. Regenerate and check the tables from the repository root. Only the marked
@@ -88,11 +88,15 @@ installations run the shared package tests.
 | 3.14 | Full | 2.3.2 | 2.3.5 | 8.4.2 | 3.11.2 | 1.16.3 | 1.7.2 |
 | 3.15 | Full | 2.5.2 | 2.5.5 | 8.4.2 | 3.11.2 | 1.18.1 | 1.10.0 |
 
-| Selection | Base Python versions | Jobs | Installations |
+| Selection | Python versions | Jobs | Installations |
 | --- | --- | --- | --- |
-| pilot | 3.13 | 3 | 6 |
+| pr | 3.8, 3.13, 3.15 | 7 | 14 |
+| health | 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15 | 17 | 34 |
+| release | 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15 | 36 | 72 |
+| dependencies | 3.8, 3.9, 3.11, 3.13, 3.15 | 19 | 38 |
+| smoke | 3.13 | 3 | 6 |
 | quick | 3.8, 3.13, 3.15 | 10 | 20 |
-| pr | 3.8, 3.10, 3.11, 3.13, 3.14, 3.15 | 24 | 48 |
+| extended | 3.8, 3.10, 3.11, 3.13, 3.14, 3.15 | 24 | 48 |
 | all | 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15 | 30 | 60 |
 
 | Linux check | Python | Profile | NumPy |
@@ -114,7 +118,7 @@ installations run the shared package tests.
     py -3.13 ci\matrix.py --selection experimental
     py -3.13 ci\run.py --selection quick --dry-run
 
-Quick is for manual development. PR samples lifecycle boundaries. All covers
+Quick is for manual development. Extended samples lifecycle boundaries. All covers
 every regular target for release checks (reference) or monthly discovery
 (latest). JSON contains an include array for the hosted workflow.
 Preview includes other operating systems. Local execution uses only this OS.
@@ -125,7 +129,7 @@ interpreter availability and the pre-3.8 installation checker limitation.
 ## Choosing dependency versions
 
 `--selection` chooses the jobs. `--versions` controls dependency resolution
-for base jobs. The normal pilot uses reference versions.
+for base jobs. The default workflow uses reference versions.
 
 | Strategy | NumPy at runtime | Test tools for Basic and Full |
 | --- | --- | --- |
@@ -154,7 +158,7 @@ for base jobs. The normal pilot uses reference versions.
   lower bounds for extras separately. CI does not certify every combination
   of historic tool versions.
 
-PR and All retain fixed boundary rows under every strategy. Use Pilot for
+Extended and All retain fixed boundary rows under every strategy. Use Smoke for
 one Full target per platform without extra boundary rows. To investigate an unexpected
 failure, rerun the same revision and filter with reference versions first.
 Do not apply the temporary pytest constraint to the discovery run.
@@ -165,79 +169,33 @@ Compare plans without installing packages.
     py -3.13 ci\matrix.py --selection quick --versions reference
     py -3.13 ci\matrix.py --selection quick --versions latest
 
-## Fork pilot
+## Validation workflows
 
-The fork uses one workflow with independent runs. Each push selects a
-subset of the shared matrix before GitHub creates the jobs. The summary
-expects only that subset. A queued macOS job cannot hold up the Linux and
-Windows summary. Normal pushes to `ci/pilot` do not trigger this workflow.
+Each entry calls ci-validation.yml with one selection. Use Run workflow
+after the entry files are on the fork default branch. Select the branch to test.
+The validation jobs are restricted to anthonyiva98/nengo during migration.
 
-| Push branch | Selection | Platforms and runners | Dependencies |
-| --- | --- | --- | --- |
-| `ci/pilot-run` | pilot | ubuntu-24.04, windows-latest | reference |
-| `ci/pilot-suite` | pilot | ubuntu-24.04, windows-latest | reference |
-| `ci/pilot-quick` | quick | ubuntu-24.04, windows-latest | reference |
-| `ci/pilot-quick-suite` | quick | ubuntu-24.04, windows-latest | reference |
-| `ci/pilot-all-suite` | all | ubuntu-24.04, windows-latest | reference |
-| `ci/pilot-latest` | pilot | ubuntu-24.04 | latest |
-| `ci/pilot-macos` | pilot | macos-latest (ARM64) | reference |
-| `ci/pilot-macos-intel` | pilot | macos-15-intel (x64) | reference |
+| Workflow | Selection | Automatic trigger |
+|---|---|---|
+| PR Validation | pr | PR opened, reopened or updated |
+| Repository Health | health | Apply run-health or update/reopen a labelled PR |
+| Release Candidate | release | Push a tag matching `v*rc*` |
+| Dependency Compatibility | dependencies | First day of each month at 15:17 UTC |
 
-Linux validation uses Ubuntu 24.04 across the matrix so the OS stays
-constant when comparing Python versions. The [setup-python manifest](https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json)
-has no x64 builds of Python 3.8 or 3.9 for Ubuntu 26.04. Check every target
-and the launcher before upgrading the validation image. Planning, CI script
-checks, packaging and aggregation continue to use ubuntu-latest.
+PR uses Quick on Linux and Windows. Health adds all Linux reference and
+boundary targets. Dependencies tests the NumPy floor and latest resolution
+on Quick plus fixed Linux boundaries. Release combines all Linux and Windows
+reference targets with Dependencies in one run. These checks do not certify
+all transitive dependency minima. macOS remains available in local selections
+such as quick. Experimental interpreters remain preview only.
 
-Preview the hosted selections from the repository root. Repeat `--os` to
-include several platforms. Omitting it shows the complete selection from
-the generated table above. Local execution still filters to the host OS.
+    py -3.13 ci\matrix.py --selection health
+    py -3.13 ci\run.py --selection pr --dry-run
 
-    py -3.13 ci\matrix.py --selection pilot --os linux --os windows
-    py -3.13 ci\matrix.py --selection quick --os linux --os windows
-    py -3.13 ci\matrix.py --selection pilot --versions latest --os linux
-    py -3.13 ci\matrix.py --selection pilot --os macos
-
-Each target runs source and wheel separately. Full and Basic select
-dependencies. The three suite branches run the default suite
-without a keyword filter. Other branches select `test_node and test_len`.
-The suite retains Nengo's default skips and exclusions. Compare source
-and wheel collection counts as well as failures before assuming parity.
-
-Preview the suite targets, reproduce both installs on the local host, or
-trigger the hosted suite independently with the last command.
-
-    py -3.13 ci\matrix.py --selection pilot --os linux --os windows
-    py -3.13 ci\run.py --selection pilot -- -q --tb=short
-    git push origin HEAD:refs/heads/ci/pilot-suite
-
-To run the same suite across Quick targets, including the Linux Basic row:
-
-    py -3.13 ci\matrix.py --selection quick --os linux --os windows
-    git push origin HEAD:refs/heads/ci/pilot-quick-suite
-
-To include all Linux and Windows reference targets and boundary cases,
-including Quick, use the following commands. Runtime targets stop after
-the NumPy-only checks and simulation.
-
-    py -3.13 ci\matrix.py --selection all --os linux --os windows
-    git push origin HEAD:refs/heads/ci/pilot-all-suite
-
-The launcher stays on Python 3.13. Each run builds its own pure Python wheel once on Ubuntu.
-Revisit this if native extensions are introduced.
-
-Check the fork destination, then push the reviewed commit to the desired
-branches. These examples start three independent runs of the same revision.
-
-    git remote get-url --push origin
-    git push origin HEAD:refs/heads/ci/pilot-quick
-    git push origin HEAD:refs/heads/ci/pilot-macos
-    git push origin HEAD:refs/heads/ci/pilot-macos-intel
-
-Both macOS runs share target IDs. Use the branch and the report's `arch`
-field to distinguish them. Compare queue time separately from execution
-time. The images can also differ in OS version. To repeat an unchanged
-commit, use **Re-run all jobs** so all reports belong to the same attempt.
+Workflow selections own their version policy. Use quick or all to override it.
+Every installation first runs the NumPy-only checks. Basic and Full then run
+the default pytest suite. Static checks, coverage and docs remain to migrate.
+The original workflow is archived in .github/legacy on this fork. No validation job publishes packages.
 
 Infrastructure checks, matrix selection and the distribution build run
 independently. Source needs only the matrix. Wheel also needs the built
@@ -246,19 +204,19 @@ from the run page within seven days. If setup failed before a report was
 created, inspect the failed step log. No publishing or deployment is involved.
 The fork guard and trigger are temporary. Review both before upstream use.
 
-### How the pilot passes data between jobs
+### How validation passes data between jobs
 
-The push starts three independent jobs. The CI script checks contribute
+The shared workflow starts three independent jobs. The CI script checks contribute
 to the overall result but do not gate the Nengo tests. Source can still
 run if packaging fails. Both test jobs try to upload reports after failures.
 
 ```mermaid
 flowchart TD
-    push[Pilot branch push] --> select
+    push[Workflow entry] --> select
     push --> infrastructure[Infrastructure checks]
     push --> sdist
     subgraph plan[Select compatibility targets]
-        config[matrix.toml] --> select[matrix.py with branch selection]
+        config[matrix.toml] --> select[matrix.py with workflow selection]
         select --> rows[Export JSON include array]
     end
     subgraph build[Build distributions]
@@ -354,7 +312,7 @@ test outputs are temporary. Use a different absolute report path for each run.
 - Basic adds pytest, its fixture plugins and Matplotlib. Jupyter, IPython,
   SciPy and scikit-learn must be absent. Full installs tests and optional
   extras without requesting docs. Neither profile enables slow or SPA by default.
-- For the known pytest plugin issue, add --constraints ci/pilot-constraints.txt
+- For the known pytest plugin issue, add --constraints ci/pytest-constraints.txt
   before -- if needed. Incompatible requirements fail installation.
 - Local validation snapshots current contents of Git-tracked files, including
   unstaged edits and staged additions. Stage new source files before testing.
@@ -365,7 +323,7 @@ test outputs are temporary. Use a different absolute report path for each run.
 - A failed wheel build leaves source validation available. Jobs use fresh
   virtual environments and continue after command failures. Any failed mode
   gives a nonzero final exit status. Temporary distributions and environments
-  are removed on exit. The pilot does not publish packages.
+  are removed on exit. The workflow does not publish packages.
 
 ## Reading the combined report
 

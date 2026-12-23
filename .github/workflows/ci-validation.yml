@@ -1,36 +1,18 @@
-name: Nengo CI pilot
-run-name: Nengo CI pilot / ${{ github.ref_name }}
+name: Shared validation
 on:
-  push:
-    branches:
-      - ci/pilot-run
-      - ci/pilot-suite
-      - ci/pilot-quick
-      - ci/pilot-quick-suite
-      - ci/pilot-all-suite
-      - ci/pilot-latest
-      - ci/pilot-macos
-      - ci/pilot-macos-intel
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      selection:
+        description: Named workflow selection from ci/matrix.py
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 env:
-  # Planning and both install modes must resolve job IDs against the same selection.
-  CI_SELECTION: >-
-    ${{ github.ref == 'refs/heads/ci/pilot-all-suite' && 'all'
-        || (github.ref == 'refs/heads/ci/pilot-quick' || github.ref == 'refs/heads/ci/pilot-quick-suite') && 'quick' || 'pilot' }}
-  # Keep dependency discovery independent from reference validation.
-  CI_VERSIONS: ${{ github.ref == 'refs/heads/ci/pilot-latest' && 'latest' || 'reference' }}
-  # Each suite branch omits the focused pytest selection.
-  PYTEST_FILTER: >-
-    ${{ github.ref != 'refs/heads/ci/pilot-suite'
-        && github.ref != 'refs/heads/ci/pilot-quick-suite'
-        && github.ref != 'refs/heads/ci/pilot-all-suite'
-        && 'test_node and test_len' || '' }}
+  CI_SELECTION: ${{ inputs.selection }}
 
-# Pin each action to the commit of its own release. Update the SHA and tag together.
 # Anchors reuse definitions. Each job still runs its steps on a fresh runner.
 jobs:
   plan:
@@ -53,17 +35,11 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Export pilot targets as JSON
+      - name: Export validation targets as JSON
         id: plan
         run: |
           # Export only scheduled targets so the summary expects reports from this run.
-          args=(--selection "$CI_SELECTION" --versions "$CI_VERSIONS" --format json)
-          case "$GITHUB_REF" in
-            refs/heads/ci/pilot-macos|refs/heads/ci/pilot-macos-intel) args+=(--os macos) ;;
-            refs/heads/ci/pilot-latest) args+=(--os linux) ;;
-            *) args+=(--os linux --os windows) ;;
-          esac
-          rows=$(python ci/matrix.py "${args[@]}")
+          rows=$(python ci/matrix.py --selection "$CI_SELECTION" --format json)
           echo "matrix=$rows" >> "$GITHUB_OUTPUT"
 
   infrastructure:
@@ -120,9 +96,7 @@ jobs:
     # Keep both install modes on the same architecture within each run.
     # Ubuntu 24.04 has setup-python builds for 3.8 and 3.9 as well as newer targets.
     runs-on: &test_runner >-
-      ${{ matrix.os == 'macos' && github.ref == 'refs/heads/ci/pilot-macos-intel'
-          && 'macos-15-intel'
-          || fromJSON('{"linux":"ubuntu-24.04","windows":"windows-latest","macos":"macos-latest"}')[matrix.os] }}
+      ${{ fromJSON('{"linux":"ubuntu-24.04","windows":"windows-latest"}')[matrix.os] }}
     timeout-minutes: 30
     # Expand the plan first. Each row supplies matrix.job and matrix.python.
     strategy: &test_strategy
@@ -151,11 +125,8 @@ jobs:
           pytest_args=()
           if [[ "$PROFILE" != runtime ]]; then
             pytest_args=(-- -q --tb=short)
-            if [[ -n "$PYTEST_FILTER" ]]; then
-              pytest_args=(-- -q -k "$PYTEST_FILTER")
-            fi
           fi
-          python ci/run.py --selection "$CI_SELECTION" --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
+          python ci/run.py --selection "$CI_SELECTION" --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install source "${pytest_args[@]}"
       - &reports
         name: Upload available reports even after a failed check
@@ -195,11 +166,8 @@ jobs:
           pytest_args=()
           if [[ "$PROFILE" != runtime ]]; then
             pytest_args=(-- -q --tb=short)
-            if [[ -n "$PYTEST_FILTER" ]]; then
-              pytest_args=(-- -q -k "$PYTEST_FILTER")
-            fi
           fi
-          python ci/run.py --selection "$CI_SELECTION" --versions "$CI_VERSIONS" --job "$JOB_ID" --target-python "$TARGET" \
+          python ci/run.py --selection "$CI_SELECTION" --job "$JOB_ID" --target-python "$TARGET" \
             --reports reports --install wheel --wheel dist/*.whl --sha256 "$SHA256" \
             "${pytest_args[@]}"
       - *reports

@@ -1,7 +1,7 @@
 # Targets from the December 2026 compatibility survey. Verify before promotion.
 platforms = ["linux", "windows", "macos"]
 quick = ["3.8", "3.13", "3.15"]
-pr = ["3.8", "3.10", "3.11", "3.13", "3.14", "3.15"]
+extended = ["3.8", "3.10", "3.11", "3.13", "3.14", "3.15"]
 reference = "3.13"
 
 # Outside the current Requires-Python range. Runtime research only.

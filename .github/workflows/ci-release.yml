@@ -1,0 +1,14 @@
+name: Release Candidate
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*rc*']
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    uses: ./.github/workflows/ci-validation.yml
+    with:
+      selection: release

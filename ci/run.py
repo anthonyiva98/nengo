@@ -92,7 +92,11 @@ def interpreter(python, target):
 def reproduce(args, row, mode):
     """Build a shell command for one installation mode on the same OS."""
     command = ["py", "-3.13"] if os.name == "nt" else ["python3.13"]
-    command += ["ci/run.py", "--install", mode, "--versions", args.versions]
+    command += ["ci/run.py", "--install", mode]
+    if args.selection in matrix.WORKFLOWS:
+        command += ["--selection", args.selection]
+    else:
+        command += ["--versions", args.versions]
     if "job" in row:
         command += ["--job", row["job"]]
     else:
@@ -286,7 +290,9 @@ def main():
         selection=args.selection,
         requested_job=args.job,
         target_python=str(args.target_python) if args.target_python else None,
-        versions=args.versions,
+        versions=(
+            "mixed" if args.selection in ("dependencies", "release") else args.versions
+        ),
         install=args.install,
         targets=rows,
         pytest_args=args.pytest_args,

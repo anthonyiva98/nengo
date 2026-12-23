@@ -39,8 +39,8 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(self.data["python"]["3.8"]["pytest"], "8.3.5")
 
     def test_discovery(self):
-        latest = matrix.plan(self.data, "pilot", "latest")
-        reference = matrix.plan(self.data, "pilot")
+        latest = matrix.plan(self.data, "smoke", "latest")
+        reference = matrix.plan(self.data, "smoke")
         for discovery, base in zip(latest, reference, strict=True):
             self.assertEqual(discovery["pins"], {})
             self.assertNotEqual(discovery["job"], base["job"])
@@ -60,8 +60,26 @@ class MatrixTests(unittest.TestCase):
                 matrix.load(path)
 
     def test_counts(self):
-        for name, count in [("quick", 10), ("pr", 24), ("all", 30)]:
+        for name, count in [("quick", 10), ("extended", 24), ("all", 30)]:
             self.assertEqual(len(matrix.plan(self.data, name)), count)
+
+    def test_workflow_coverage(self):
+        jobs = {}
+        for name in matrix.WORKFLOWS:
+            rows = matrix.plan(self.data, name)
+            jobs[name] = {r["job"] for r in rows}
+            self.assertEqual(len(jobs[name]), len(rows))
+            self.assertEqual({r["os"] for r in rows}, {"linux", "windows"})
+        self.assertLess(jobs["pr"], jobs["health"])
+        self.assertLess(jobs["health"], jobs["release"])
+        self.assertLess(jobs["dependencies"], jobs["release"])
+        self.assertEqual(
+            len(jobs["dependencies"] & jobs["health"]), len(self.data["boundary"])
+        )
+        for strategy in ("minimum", "latest"):
+            for row in matrix.plan(self.data, "quick", strategy):
+                if row["os"] != "macos":
+                    self.assertIn(row["job"], jobs["dependencies"])
 
     def test_quick_coverage(self):
         rows = matrix.plan(self.data, "quick")
@@ -77,7 +95,7 @@ class MatrixTests(unittest.TestCase):
 
     def test_platform_selection(self):
         # Separate hosted runs must partition the plan without changing target IDs.
-        for selection in ("pilot", "quick"):
+        for selection in ("smoke", "quick"):
             rows = matrix.plan(self.data, selection)
             for systems in (("linux", "windows"), ("macos",), ("linux",), ()):
                 argv = ["matrix.py", "--selection", selection, "--format", "json"]
@@ -89,23 +107,23 @@ class MatrixTests(unittest.TestCase):
                 expected = [r for r in rows if not systems or r["os"] in systems]
                 self.assertEqual(json.loads(output.getvalue())["include"], expected)
 
-    def test_pilot(self):
+    def test_smoke(self):
         for py in self.data["python"]:
             self.data["reference"] = py
-            rows = matrix.plan(self.data, "pilot")
+            rows = matrix.plan(self.data, "smoke")
             self.assertEqual([r["os"] for r in rows], self.data["platforms"])
             for row in rows:
                 self.assertEqual((row["python"], row["profile"]), (py, "full"))
                 self.assertIn(row, matrix.plan(self.data, "all"))
 
-    def test_pilot_host_filter(self):
+    def test_smoke_host_filter(self):
         for platform, system in [
             ("win32", "windows"),
             ("darwin", "macos"),
             ("linux", "linux"),
         ]:
             with patch.object(sys, "platform", platform), patch.object(
-                sys, "argv", ["run.py", "--selection", "pilot", "--dry-run"]
+                sys, "argv", ["run.py", "--selection", "smoke", "--dry-run"]
             ), patch("sys.stdout", new_callable=io.StringIO) as output:
                 runner.main()
                 self.assertEqual(ast.literal_eval(output.getvalue())["os"], system)
@@ -113,7 +131,10 @@ class MatrixTests(unittest.TestCase):
     def test_job_roundtrip(self):
         # Every ID emitted for a hosted job must resolve to that same row locally.
         for strategy in matrix.STRATEGIES:
-            for selection in ("pilot", "quick", "pr", "all"):
+            selections = ("smoke", "quick", "extended", "all")
+            if strategy == "reference":
+                selections += matrix.WORKFLOWS
+            for selection in selections:
                 for row in matrix.plan(self.data, selection, strategy):
                     platform = {
                         "windows": "win32",
@@ -191,7 +212,7 @@ class MatrixTests(unittest.TestCase):
         target = (self.data, "3.13", "linux", "runtime")
         self.assertEqual(matrix.target(*target, "latest")["pins"], {})
         self.assertEqual(matrix.target(*target, "minimum")["pins"], {"numpy": "2.1.0"})
-        latest = matrix.plan(self.data, "pr", "latest")
+        latest = matrix.plan(self.data, "extended", "latest")
         self.assertTrue(any(r["pins"].get("numpy") == "2.5.5" for r in latest))
 
     def test_windows_only(self):
@@ -211,7 +232,7 @@ class MatrixTests(unittest.TestCase):
     def test_duplicate(self):
         self.data["boundary"].append(self.data["boundary"][0])
         with self.assertRaisesRegex(ValueError, "Duplicate"):
-            matrix.plan(self.data, "pr")
+            matrix.plan(self.data, "extended")
 
     def test_readme(self):
         matrix.docs(self.data, False)
@@ -239,6 +260,7 @@ class MatrixTests(unittest.TestCase):
         rows = matrix.plan(self.data, "quick")[:2]
         args = SimpleNamespace(
             versions="reference",
+            selection="quick",
             constraints=None,
             pytest_args=[],
             install="both",
@@ -284,6 +306,7 @@ class MatrixTests(unittest.TestCase):
             path.write_bytes(b"wrong")
             args = SimpleNamespace(
                 versions="reference",
+                selection="quick",
                 constraints=None,
                 pytest_args=[],
                 install="both",

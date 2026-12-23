@@ -1,0 +1,15 @@
+name: Dependency Compatibility
+on:
+  workflow_dispatch:
+  schedule:
+    # Monthly on the first day at 15:17 UTC.
+    - cron: '17 15 1 * *'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    uses: ./.github/workflows/ci-validation.yml
+    with:
+      selection: dependencies
