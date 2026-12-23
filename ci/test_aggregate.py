@@ -244,7 +244,7 @@ class AggregateTests(unittest.TestCase):
 
     def test_dependency_stages(self):
         jobs = [
-            dict(status="failed", policy="latest", stage="pytest plugin loading"),
+            dict(status="failed", policy="latest", stage="pytest without test results"),
             dict(status="failed", policy="latest", stage="pytest"),
             dict(status="missing"),
             dict(status="passed", policy="latest"),
@@ -515,12 +515,18 @@ class AggregateTests(unittest.TestCase):
         self.assertIn("Runtime results and execution times", text)
         self.assertNotIn("<details open", text)
         self.assertIn("suite.broken", text)
-        self.assertIn("pytest | 1 affected", text)
-        self.assertIn("Runtime simulations", text)
+        self.assertIn("pytest with test results | 1 affected", text)
+        self.assertIn("NumPy-only smoke test", text)
         self.assertNotIn("Selected stage times", text)
         self.assertNotIn("Report error", text)
         self.assertEqual(aggregate.exit_code(aggregate.collect(self.root), False), 1)
         self.assertEqual(json.loads((out / "combined.json").read_text())["passed"], 1)
+
+    def test_pytest_without_log_or_results(self):
+        with tempfile.TemporaryDirectory() as folder:
+            job = dict(status="failed", failed_stage="pytest", stages=[], label="job")
+            result, _ = aggregate.details(Path(folder), job)
+            self.assertEqual(result["stage"], "pytest without test results")
 
     def test_shared_plugin_error(self):
         for mode in aggregate.MODES:
@@ -546,7 +552,10 @@ class AggregateTests(unittest.TestCase):
         md = aggregate.render(result)
         self.assertIn("comparison unavailable", md)
         self.assertEqual(md.count("bad signature"), 1)
-        self.assertIn("pytest plugin loading", md)
+        for text in (md, aggregate.render(result, compact=True)):
+            self.assertIn("pytest without test results", text)
+            self.assertIn("NumPy-only smoke test", text)
+            self.assertNotIn("pytest plugin loading", text)
         self.assertIn("pytest==9.1.0", md)
         self.assertIn("source + wheel", md)
 

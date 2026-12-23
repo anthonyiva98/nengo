@@ -52,19 +52,13 @@ def diagnostic(text, stage):
     return None
 
 
-def read_log(folder, result, counts):
+def read_log(folder, result):
     log = folder / "run.log"
     if log.is_file():
         # Older reports only record the deselected count in pytest's terminal output.
         text = log.read_text(encoding="utf-8", errors="replace")
         if result["stage"]:
             result["diagnostic"] = diagnostic(text, result["stage"])
-            if result["stage"] == "pytest" and not counts:
-                result["stage"] = (
-                    "pytest plugin loading"
-                    if "Error while loading plugin" in text
-                    else "pytest (no JUnit results)"
-                )
         matches = re.findall(r"\b(\d+) deselected\b", text)
         if matches:
             result["deselected"] = int(matches[-1])
@@ -152,9 +146,11 @@ def details(folder, job):
             for line in inventory.read_text().splitlines()
             if "==" in line and not line.startswith(("#", "nengo=="))
         )
-    read_log(folder, result, counts)
+    read_log(folder, result)
     xml = folder / "pytest.xml"
     observed = read_cases(xml, result) if xml.is_file() else None
+    if result["stage"] == "pytest" and not (counts or observed):
+        result["stage"] = "pytest without test results"
     return result, observed
 
 
@@ -851,6 +847,10 @@ def health_summary(report):
     ]
 
 
+def stage_label(stage):
+    return "pytest with test results" if stage == "pytest" else stage
+
+
 def component_summary(report, jobs):
     lines = ["| Component | Result |", "|---|---|"]
     for key, title in (
@@ -865,14 +865,14 @@ def component_summary(report, jobs):
             lines.append(f"| {title} | {cell(label)} |")
     if report["expected"]:
         lines.append(
-            f"| Runtime simulations | {report['simulations']} / {report['expected']} passed |"
+            f"| NumPy-only smoke test | {report['simulations']} / {report['expected']} passed |"
         )
     stages = Counter(
         j.get("stage") or j["status"] for j in jobs if j["status"] != "passed"
     )
     for stage, count in stages.most_common():
         noun = "installation" if count == 1 else "installations"
-        lines.append(f"| {cell(stage)} | {count} affected {noun} |")
+        lines.append(f"| {cell(stage_label(stage))} | {count} affected {noun} |")
     totals = report["pytest"]
     if totals.get("tests"):
         lines.append(
@@ -1046,7 +1046,7 @@ def technical_overview(report):
     for key, status in report["upstream"].items():
         lines.append(f"| {cell(key.capitalize())} | {cell(status)} |")
     lines.append(
-        f"| Runtime simulations | {report['simulations']} / {report['expected']} passed |"
+        f"| NumPy-only smoke test | {report['simulations']} / {report['expected']} passed |"
     )
     stages = Counter(
         job.get("stage") or job["status"]
@@ -1056,7 +1056,7 @@ def technical_overview(report):
     )
     lines.append("")
     lines.extend(
-        f"- {cell(stage)}: {count} affected installation(s)"
+        f"- {cell(stage_label(stage))}: {count} affected installation(s)"
         for stage, count in stages.most_common()
     )
     return lines + [""]
