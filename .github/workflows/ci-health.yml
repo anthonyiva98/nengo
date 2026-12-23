@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   validate:
+    name: Repository Health
     if: >-
       ${{ github.event_name == 'workflow_dispatch'
           || (github.event.action == 'labeled' && github.event.label.name == 'run-health')

@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   validate:
+    name: Dependency Compatibility
     uses: ./.github/workflows/ci-validation.yml
     with:
       selection: dependencies

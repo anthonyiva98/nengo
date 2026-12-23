@@ -249,6 +249,7 @@ def plan(data, selection, strategy="reference"):
         suffix = strategy
         if strategy != "reference" and "pytest" in row["pins"]:
             suffix += "-pinned"
+        row["policy"] = suffix
         row["job"] = (
             f"{row['os']}-py{row['python']}-{row['profile']}-np{numpy}-{suffix}"
         )

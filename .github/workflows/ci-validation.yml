@@ -1,4 +1,4 @@
-name: Shared validation
+name: Internal - Shared Validation
 on:
   workflow_call:
     inputs:
@@ -16,7 +16,7 @@ env:
 # Anchors reuse definitions. Each job still runs its steps on a fresh runner.
 jobs:
   plan:
-    name: Select compatibility targets
+    name: Setup - Select targets
     if: github.repository == 'anthonyiva98/nengo'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -43,7 +43,7 @@ jobs:
           echo "matrix=$rows" >> "$GITHUB_OUTPUT"
 
   infrastructure:
-    name: Test CI scripts and check documentation
+    name: Setup - Check CI scripts and docs
     if: github.repository == 'anthonyiva98/nengo'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -60,7 +60,7 @@ jobs:
         run: python ci/matrix.py --check-docs
 
   build:
-    name: Build and upload source distribution and wheel
+    name: Setup - Build distributions
     if: github.repository == 'anthonyiva98/nengo'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -92,7 +92,10 @@ jobs:
   # A packaging failure should still leave us with independent source results.
   source:
     needs: plan
-    name: Test editable source / ${{ matrix.job }}
+    name: >-
+      Source / ${{ matrix.os == 'windows' && 'Windows' || 'Linux' }}
+      Python ${{ matrix.python }} / ${{ matrix.profile }} /
+      NumPy ${{ matrix.pins.numpy || 'latest' }} (${{ matrix.policy }})
     # Keep both install modes on the same architecture within each run.
     # Ubuntu 24.04 has setup-python builds for 3.8 and 3.9 as well as newer targets.
     runs-on: &test_runner >-
@@ -140,7 +143,10 @@ jobs:
 
   wheel:
     needs: [plan, build]
-    name: Test installed wheel / ${{ matrix.job }}
+    name: >-
+      Wheel / ${{ matrix.os == 'windows' && 'Windows' || 'Linux' }}
+      Python ${{ matrix.python }} / ${{ matrix.profile }} /
+      NumPy ${{ matrix.pins.numpy || 'latest' }} (${{ matrix.policy }})
     runs-on: *test_runner
     timeout-minutes: 30
     # Reuse the entire strategy, including the lookup of needs.plan.outputs.matrix.
@@ -173,7 +179,7 @@ jobs:
       - *reports
 
   summary:
-    name: Summarize compatibility results
+    name: Report - Compatibility summary
     needs: [plan, infrastructure, build, source, wheel]
     # Include partial results after failures. Never mix attempts or unrelated artifacts.
     if: ${{ !cancelled() && github.repository == 'anthonyiva98/nengo' }}

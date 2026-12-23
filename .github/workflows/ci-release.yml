@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   validate:
+    name: Release Candidate
     uses: ./.github/workflows/ci-validation.yml
     with:
       selection: release

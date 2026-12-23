@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   validate:
+    name: PR Validation
     uses: ./.github/workflows/ci-validation.yml
     with:
       selection: pr

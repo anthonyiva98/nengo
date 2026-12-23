@@ -67,6 +67,17 @@ class MatrixTests(unittest.TestCase):
         jobs = {}
         for name in matrix.WORKFLOWS:
             rows = matrix.plan(self.data, name)
+            labels = {
+                (
+                    r["os"],
+                    r["python"],
+                    r["profile"],
+                    r["pins"].get("numpy"),
+                    r["policy"],
+                )
+                for r in rows
+            }
+            self.assertEqual(len(labels), len(rows))
             jobs[name] = {r["job"] for r in rows}
             self.assertEqual(len(jobs[name]), len(rows))
             self.assertEqual({r["os"] for r in rows}, {"linux", "windows"})
