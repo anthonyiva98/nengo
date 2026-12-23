@@ -23,7 +23,6 @@ jobs:
     if: github.repository == 'anthonyiva98/nengo'
     # Keep the entire label intact in the Actions sidebar.
     name: >-
-      ${{ inputs.mode == 'source' && 'Source' || 'Wheel' }} -
       ${{ matrix.os == 'windows' && 'Windows' || 'Linux' }}
       Py${{ matrix.python }} ${{ matrix.profile }}
       ${{ matrix.policy }} (NumPy ${{ matrix.pins.numpy || 'latest' }})

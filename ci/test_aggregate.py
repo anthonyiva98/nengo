@@ -214,13 +214,18 @@ class AggregateTests(unittest.TestCase):
         self.write("source", "failed", name="broken")
         self.write("wheel")
         needs = dict(
-            plan=dict(
+            setup=dict(
                 result="success",
-                outputs=dict(matrix=json.dumps(dict(include=self.plan))),
+                outputs=dict(
+                    matrix=json.dumps(dict(include=self.plan)),
+                    sha256="abc",
+                    plan="success",
+                    build="success",
+                    infrastructure="success",
+                ),
             ),
             source=dict(result="failure"),
             wheel=dict(result="success"),
-            build=dict(result="success", outputs=dict(sha256="abc")),
         )
         page = self.root / "page"
         out = self.root / "combined"

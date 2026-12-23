@@ -758,7 +758,14 @@ def main():
     options = {}
     if args.github:
         needs = json.loads(os.environ["CI_NEEDS"])
-        matrix = needs["plan"].get("outputs", {}).get("matrix")
+        # Setup exports its individual job outcomes for the existing report.
+        setup = needs.pop("setup")
+        outputs = setup.get("outputs", {})
+        for name in ("plan", "infrastructure", "build"):
+            needs[name] = {"result": outputs.get(name) or "unknown"}
+        if setup["result"] != "success":
+            needs["setup"] = setup
+        matrix = outputs.get("matrix")
         try:
             plan = json.loads(matrix)["include"] if matrix else []
         except (ValueError, TypeError, KeyError):
@@ -766,7 +773,7 @@ def main():
         options.update(
             upstream={k: v["result"] for k, v in needs.items()},
             revision=os.environ["GITHUB_SHA"],
-            digest=needs["build"].get("outputs", {}).get("sha256"),
+            digest=outputs.get("sha256"),
             plan=plan,
         )
         if os.environ.get("DOWNLOAD_RESULT", "success") != "success":

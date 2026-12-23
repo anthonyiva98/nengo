@@ -173,7 +173,7 @@ Compare plans without installing packages.
 
 ## Validation workflows
 
-Each entry calls ci-validation.yml with one selection. Use Run workflow
+Each entry calls Setup, Source, Wheel and Report directly for sidebar grouping. Use Run workflow
 after the entry files are on the fork default branch. Select the branch to test.
 The validation jobs are restricted to anthonyiva98/nengo during migration.
 
@@ -204,7 +204,8 @@ the default pytest suite. Static checks, coverage and docs remain to migrate.
 The original workflow is archived in .github/legacy on this fork. No validation job publishes packages.
 
 Infrastructure checks, matrix selection and the distribution build run
-independently. Source needs only the matrix. Wheel also needs the built
+independently. Both test groups wait for Setup to finish. Source requires a successful plan.
+Wheel also needs the built
 distribution and verifies its SHA-256. Download the source and wheel reports
 from the run page within seven days. If setup failed before a report was
 created, inspect the failed step log. No publishing or deployment is involved.
@@ -212,7 +213,7 @@ The fork guard and trigger are temporary. Review both before upstream use.
 
 ### How validation passes data between jobs
 
-The shared workflow starts three independent jobs. The CI script checks contribute
+Setup starts three independent jobs. The CI script checks contribute
 to the overall result but do not gate the Nengo tests. Source can still
 run if packaging fails. Both test jobs try to upload reports after failures.
 
@@ -257,14 +258,14 @@ the job exposes selected step outputs to jobs that list it in `needs`.
 | Target list | `steps.plan.outputs.matrix` | Both calls pass the plan to `fromJSON(inputs.targets)` |
 | Target ID | The current row's `job` field from `matrix.py` | `matrix.job` becomes `JOB_ID` for `ci/run.py --job` |
 | Target interpreter | `matrix.python` selects the version for the setup step | `steps.target.outputs.python-path` becomes `TARGET` for `--target-python` |
-| Wheel digest | `steps.hash.outputs.sha256` | Wheel passes `needs.build.outputs.sha256` to `--sha256` |
+| Wheel digest | `steps.hash.outputs.sha256` | Wheel passes `needs.setup.outputs.sha256` to `--sha256` |
 | Distribution files | Build uploads the `distributions` artifact | Wheel downloads the files into `dist/` |
 
 Source and Wheel call ci-install.yml separately. The installation mode
 and matrix job ID identify each report. Only Wheel needs the build output.
 
 The shared `&launcher` step selects Python for the CI scripts before
-the planner reads the matrix. Keep it aligned with ci-install.yml.
+the planner reads the matrix. Keep it aligned across ci-setup.yml, ci-install.yml and ci-report.yml.
 Change Nengo test versions in `ci/matrix.toml`. When updating an action,
 verify the release commit in that action's repository and update both
 the pinned SHA and its adjacent release comment.

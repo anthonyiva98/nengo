@@ -1,4 +1,4 @@
-name: Internal - Shared Validation
+name: Internal - Setup
 on:
   workflow_call:
     inputs:
@@ -6,6 +6,18 @@ on:
         description: Named workflow selection from ci/matrix.py
         required: true
         type: string
+
+    outputs:
+      matrix:
+        value: ${{ jobs.plan.outputs.matrix }}
+      sha256:
+        value: ${{ jobs.build.outputs.sha256 }}
+      plan:
+        value: ${{ jobs.plan.outputs.outcome }}
+      build:
+        value: ${{ jobs.build.outputs.outcome }}
+      infrastructure:
+        value: ${{ jobs.infrastructure.outputs.outcome }}
 
 permissions:
   contents: read
@@ -16,13 +28,14 @@ env:
 # Anchors reuse definitions. Each job still runs its steps on a fresh runner.
 jobs:
   plan:
-    name: Setup - Select targets
+    name: Select targets
     if: github.repository == 'anthonyiva98/nengo'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # Publish the JSON written by the step with id plan when this job finishes.
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      outcome: ${{ job.status }}
     steps:
       - &checkout
         name: Check out the triggering commit
@@ -43,10 +56,12 @@ jobs:
           echo "matrix=$rows" >> "$GITHUB_OUTPUT"
 
   infrastructure:
-    name: Setup - Check CI scripts and docs
+    name: Check CI scripts and docs
     if: github.repository == 'anthonyiva98/nengo'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      outcome: ${{ job.status }}
     steps:
       - *checkout
       - *launcher
@@ -60,13 +75,14 @@ jobs:
         run: python ci/matrix.py --check-docs
 
   build:
-    name: Setup - Build distributions
+    name: Build distributions
     if: github.repository == 'anthonyiva98/nengo'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Pass the digest separately from the artifact, so wheel can verify the file.
     outputs:
       sha256: ${{ steps.hash.outputs.sha256 }}
+      outcome: ${{ job.status }}
     steps:
       - *checkout
       - *launcher
@@ -86,56 +102,5 @@ jobs:
         with:
           name: distributions
           path: dist/
-          if-no-files-found: error
-          retention-days: 7
-
-  # A packaging failure should still leave us with independent source results.
-  source:
-    name: Source
-    needs: plan
-    uses: ./.github/workflows/ci-install.yml
-    with:
-      mode: source
-      selection: ${{ inputs.selection }}
-      targets: ${{ needs.plan.outputs.matrix }}
-
-  wheel:
-    name: Wheel
-    needs: [plan, build]
-    uses: ./.github/workflows/ci-install.yml
-    with:
-      mode: wheel
-      selection: ${{ inputs.selection }}
-      targets: ${{ needs.plan.outputs.matrix }}
-      sha256: ${{ needs.build.outputs.sha256 }}
-
-  summary:
-    name: Report - Compatibility summary
-    needs: [plan, infrastructure, build, source, wheel]
-    # Include partial results after failures. Never mix attempts or unrelated artifacts.
-    if: ${{ !cancelled() && github.repository == 'anthonyiva98/nengo' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - *checkout
-      - *launcher
-      - name: Collect source and wheel reports for this attempt
-        id: download
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: reports-*-${{ github.run_attempt }}
-          path: collected
-      - name: Compare reports with the plan and publish the run summary
-        if: ${{ !cancelled() }}
-        env:
-          CI_NEEDS: ${{ toJSON(needs) }}
-          DOWNLOAD_RESULT: ${{ steps.download.outcome }}
-        run: python ci/aggregate.py --reports collected --output combined --github
-      - name: Preserve Markdown and JSON even when validation failed
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: combined-report-${{ github.run_attempt }}
-          path: combined/
           if-no-files-found: error
           retention-days: 7

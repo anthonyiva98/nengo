@@ -9,8 +9,38 @@ permissions:
   contents: read
 
 jobs:
-  validate:
-    name: Dependency Compatibility
-    uses: ./.github/workflows/ci-validation.yml
+  setup:
+    name: Setup
+    uses: ./.github/workflows/ci-setup.yml
     with:
-      selection: dependencies
+      selection: &selection dependencies
+
+  source:
+    name: Source
+    needs: setup
+    # A packaging failure must not block editable source checks.
+    if: ${{ !cancelled() && needs.setup.outputs.plan == 'success' }}
+    uses: ./.github/workflows/ci-install.yml
+    with:
+      mode: source
+      selection: *selection
+      targets: ${{ needs.setup.outputs.matrix }}
+
+  wheel:
+    name: Wheel
+    needs: setup
+    if: ${{ !cancelled() && needs.setup.outputs.plan == 'success' && needs.setup.outputs.build == 'success' }}
+    uses: ./.github/workflows/ci-install.yml
+    with:
+      mode: wheel
+      selection: *selection
+      targets: ${{ needs.setup.outputs.matrix }}
+      sha256: ${{ needs.setup.outputs.sha256 }}
+
+  report:
+    name: Report
+    needs: [setup, source, wheel]
+    if: ${{ !cancelled() && needs.setup.result != 'skipped' }}
+    uses: ./.github/workflows/ci-report.yml
+    with:
+      results: ${{ toJSON(needs) }}
