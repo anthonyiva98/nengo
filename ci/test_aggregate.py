@@ -161,6 +161,52 @@ class AggregateTests(unittest.TestCase):
         path.write_text(json.dumps(data))
         self.assertEqual(aggregate.collect(self.root)["status"], "passed")
 
+    def test_pass_requires_matching_cases(self):
+        folder = self.write("source")
+        self.write("wheel")
+        xml = folder / "pytest.xml"
+        for marker in ("failure", "error", "skipped"):
+            with self.subTest(marker=marker):
+                xml.write_text(
+                    f'<testsuite><testcase name="example"><{marker}/></testcase></testsuite>'
+                )
+                report = aggregate.collect(self.root)
+                self.assertEqual(report["status"], "incomplete")
+                self.assertEqual(report["passed"], 1)
+                self.assertEqual(aggregate.exit_code(report, True), 1)
+                self.assertIn("pytest evidence", report["errors"][0])
+
+    def test_empty_suite_cannot_pass(self):
+        folder = self.write("source")
+        path = folder.parent / "summary.json"
+        data = json.loads(path.read_text())
+        data["jobs"][0]["pytest"]["tests"] = 0
+        path.write_text(json.dumps(data))
+        (folder / "pytest.xml").write_text("<testsuite/>")
+        self.assertEqual(aggregate.collect(self.root)["passed"], 0)
+        (folder / "pytest.xml").unlink()
+        self.assertEqual(aggregate.collect(self.root)["passed"], 0)
+
+    def test_consistent_skips_are_valid(self):
+        folder = self.write("source")
+        path = folder.parent / "summary.json"
+        data = json.loads(path.read_text())
+        data["jobs"][0]["pytest"].update(tests=2, skipped=1)
+        path.write_text(json.dumps(data))
+        (folder / "pytest.xml").write_text(
+            '<testsuite><testcase name="one"/><testcase name="two"><skipped/></testcase></testsuite>'
+        )
+        self.assertEqual(aggregate.collect(self.root)["status"], "passed")
+
+    def test_missing_simulation_does_not_count_as_pass(self):
+        path = self.write("source").parent / "summary.json"
+        data = json.loads(path.read_text())
+        data["jobs"][0]["stages"] = []
+        path.write_text(json.dumps(data))
+        result = aggregate.collect(self.root)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["passed"], 0)
+
     def test_pair(self):
         self.write("source")
         self.write("wheel")

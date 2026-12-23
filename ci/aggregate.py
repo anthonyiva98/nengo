@@ -67,6 +67,28 @@ def read_log(folder, result, counts):
             result["deselected"] = int(matches[-1])
 
 
+def read_cases(xml, result):
+    """Count outcomes directly from cases, independently of suite totals."""
+    names, failures = [], []
+    skipped = errors = 0
+    for case in ET.parse(xml).iter("testcase"):
+        name = case.get("classname", "") + "." + case.get("name", "")
+        names.append(name)
+        error = case.find("error") is not None
+        errors += int(error)
+        if error or case.find("failure") is not None:
+            failures.append(name)
+        if case.find("skipped") is not None:
+            skipped += 1
+    result.update(cases=sorted(names), failures=failures)
+    return dict(
+        tests=len(names),
+        skipped=skipped,
+        errors=errors,
+        failures=len(failures) - errors,
+    )
+
+
 def details(folder, job):
     """Read optional evidence without letting a missing log hide a failed job."""
     counts = job.get("pytest", {})
@@ -104,18 +126,22 @@ def details(folder, job):
         )
     read_log(folder, result, counts)
     xml = folder / "pytest.xml"
-    if xml.is_file():
-        cases = ET.parse(xml).iter("testcase")
-        names = [
-            (
-                c.get("classname", "") + "." + c.get("name", ""),
-                c.find("failure") is not None or c.find("error") is not None,
-            )
-            for c in cases
-        ]
-        result["cases"] = sorted(name for name, _ in names)
-        result["failures"] = [name for name, failed in names if failed]
-    return result
+    observed = read_cases(xml, result) if xml.is_file() else None
+    return result, observed
+
+
+def verify_pass(entry, observed, profile, label, errors):
+    """Exclude unsupported success claims from the installation pass count."""
+    if entry["status"] != "passed":
+        return
+    if entry["simulation"] != "passed":
+        errors.append(f"{label} has no successful runtime simulation.")
+        entry.update(status="incomplete", stage="simulation evidence")
+    if profile != "runtime" and (
+        not entry.get("cases") or entry["failures"] or entry["pytest"] != observed
+    ):
+        errors.append(f"{label} has missing or inconsistent pytest evidence.")
+        entry.update(status="incomplete", stage="pytest evidence")
 
 
 def compare(pair):
@@ -223,20 +249,10 @@ def record_jobs(path, data, expected, rows, files, digest, errors):
         pair = rows.setdefault(key, {})
         if mode in pair:
             raise ValueError(f"Duplicate {key} / {mode}. Select one run.")
-        entry = details(path.parent / job["label"], job)
-        if entry["status"] == "passed":
-            if entry["simulation"] != "passed":
-                errors.append(f"{key} / {mode} has no successful runtime simulation.")
-            counts = entry["pytest"]
-            if job["target"]["profile"] != "runtime" and (
-                not counts
-                or counts["errors"]
-                or counts["failures"]
-                or len(entry.get("cases", [])) != counts["tests"]
-            ):
-                errors.append(
-                    f"{key} / {mode} has missing or inconsistent pytest evidence."
-                )
+        entry, observed = details(path.parent / job["label"], job)
+        verify_pass(
+            entry, observed, job["target"]["profile"], f"{key} / {mode}", errors
+        )
         entry["policy"] = job["target"].get("policy", "")
         pair[mode] = entry
         files.setdefault(key, {})[mode] = (
