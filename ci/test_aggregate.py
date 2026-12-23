@@ -272,6 +272,34 @@ class AggregateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             check_evidence.inventory(self.root)
 
+    def test_case_evidence(self):
+        path = self.write("source", status="failed") / "pytest.xml"
+        path.write_text(
+            '<testsuite><testcase classname="suite" name="same">'
+            '<failure message="wrong result">first trace</failure>'
+            "<system-out>captured output</system-out></testcase>"
+            '<testcase classname="suite" name="same">'
+            '<error message="fixture failed">second trace</error></testcase></testsuite>'
+        )
+        report = aggregate.collect(self.root)
+        items = report["targets"]["target-1"]["source"]["case_problems"]
+        self.assertEqual([item["kind"] for item in items], ["failure", "error"])
+        self.assertEqual(items[1]["traceback"], "second trace")
+        technical = aggregate.render(report)
+        self.assertIn("first trace", technical)
+        self.assertIn("fixture failed", technical)
+        self.assertNotIn("captured output", technical)
+        self.assertNotIn("first trace", aggregate.render(report, compact=True))
+
+    def test_case_excerpt(self):
+        self.assertNotIn(
+            "private-value", aggregate.case_excerpt("token=private-value", 600)
+        )
+        text = aggregate.case_excerpt("start" + "x" * 800 + "end", 600)
+        self.assertLessEqual(len(text), 600)
+        self.assertTrue(text.startswith("start"))
+        self.assertTrue(text.endswith("end"))
+
     def test_pair(self):
         self.write("source")
         self.write("wheel")

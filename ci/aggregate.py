@@ -68,20 +68,45 @@ def read_log(folder, result, counts):
             result["deselected"] = int(matches[-1])
 
 
+def case_excerpt(text, limit):
+    """Keep both ends of long tracebacks and omit likely sensitive content."""
+    text = (text or "").strip()
+    if re.search(
+        r"(?i)://|password|token|secret|authorization|api[_-]?key|private key|credential",
+        text,
+    ):
+        return "[Content withheld. Check the original pytest.xml.]"
+    if len(text) <= limit:
+        return text
+    return text[: limit // 3] + "\n[... truncated ...]\n" + text[-(limit // 2) :]
+
+
 def read_cases(xml, result):
     """Count outcomes directly from cases, independently of suite totals."""
-    names, failures = [], []
+    names, failures, problems = [], [], []
     skipped = errors = 0
     for case in ET.parse(xml).iter("testcase"):
         name = case.get("classname", "") + "." + case.get("name", "")
         names.append(name)
-        error = case.find("error") is not None
-        errors += int(error)
-        if error or case.find("failure") is not None:
+        # Keep the XML association even for repeated parameterized IDs.
+        for node in case:
+            if node.tag not in ("error", "failure"):
+                continue
+            errors += int(node.tag == "error")
             failures.append(name)
+            problems.append(
+                dict(
+                    test=name,
+                    kind=node.tag,
+                    message=case_excerpt(node.get("message"), 600),
+                    traceback=case_excerpt(node.text, 3000),
+                )
+            )
         if case.find("skipped") is not None:
             skipped += 1
     result.update(cases=sorted(names), failures=failures)
+    if problems:
+        result["case_problems"] = problems
     return dict(
         tests=len(names),
         skipped=skipped,
@@ -617,6 +642,40 @@ def append_failure_details(lines, groups):
         lines.extend(["</details>", ""])
 
 
+def case_diagnostics(report):
+    """Group by test, outcome and message while retaining every traceback."""
+    groups = {}
+    for key, pair in sorted(report["targets"].items()):
+        for mode, job in pair.items():
+            for item in job.get("case_problems", []):
+                signature = (item["test"], item["kind"], item["message"])
+                groups.setdefault(signature, []).append((key, mode, item["traceback"]))
+    if not groups:
+        return []
+    lines = ["### Test exceptions and tracebacks", ""]
+    for (test, kind, message), records in sorted(groups.items()):
+        lines.extend(
+            [f"<details><summary>{cell(test)} - {kind} ({len(records)})</summary>", ""]
+        )
+        lines.extend("    " + line for line in message.splitlines())
+        lines.append("")
+        for key, mode, trace in records:
+            title = f"{target_title(key)} / {cell(mode)}"
+            lines.extend(
+                [
+                    f"<details><summary>{title}</summary>",
+                    "",
+                    f"Target `{cell(key)}`",
+                    "",
+                ]
+            )
+            trace = trace or "No traceback in pytest.xml. See the installation log."
+            lines.extend("    " + line for line in trace.splitlines())
+            lines.extend(["", "</details>", ""])
+        lines.extend(["</details>", ""])
+    return lines
+
+
 def compatibility_status(statuses):
     """A failure takes precedence over missing evidence for another profile."""
     if not statuses:
@@ -755,6 +814,8 @@ def render(report, *, compact=False):
         lines.extend(["", "</details>", ""])
     if compact and report["status"] != "passed":
         lines.extend(runtime_details(report))
+    if not compact:
+        lines.extend(case_diagnostics(report))
     append_failure_details(lines, groups)
     if not compact or report["status"] == "passed":
         lines.extend(

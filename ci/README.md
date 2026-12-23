@@ -374,6 +374,13 @@ attempt's evidence. The merge action deletes its inputs after uploading the
 archive. If reporting or preflight fails, look for the original `reports-*`
 uploads. A cleanup failure may leave both formats. Retention is seven days.
 
+In `technical.md`, expand **Test exceptions and tracebacks** entries to see
+the JUnit message and traceback for each affected installation. Matching test IDs, outcomes and messages
+share a section with separate traces for each installation. The JSON stores these under `case_problems`.
+Excerpts omit captured output, truncate long text and filter common sensitive
+patterns. Review before sharing. Look in the evidence archive for the
+original `pytest.xml`, or `run.log` if pytest failed before writing XML.
+
 Failed runs show the affected targets, failed stage, available exception
 or test names and replay commands. Timing data remains in combined.json.
 The summary job succeeds when it correctly reports upstream failures.
