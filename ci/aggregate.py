@@ -9,6 +9,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
+from static_results import read_static, render_static
+
 OS_NAMES = {"linux": "Linux", "windows": "Windows", "macos": "macOS"}
 MODES = ("source", "wheel")
 
@@ -326,6 +328,14 @@ def record_run_failure(path, data, run_errors):
         )
 
 
+def static_evidence(root, revision, errors):
+    try:
+        return read_static(root, revision)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        errors.append(f"Cannot read static evidence: {exc}")
+        return None
+
+
 def collect(root, plan=None, upstream=None, revision=None, digest=None):
     """Compare observed jobs with the plan, including jobs that produced no files."""
     errors, rows, expected = [], {}, set()
@@ -364,6 +374,7 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
             )
     mark_missing(expected, rows, upstream, errors)
     comparisons, notes = compare_targets(rows, files, errors)
+    static = static_evidence(root, revision, errors)
     jobs = [j for pair in rows.values() for j in pair.values()]
     passed = sum(j["status"] == "passed" for j in jobs)
     ok = (
@@ -398,6 +409,7 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
         observations=notes,
         targets=rows,
         parity=comparisons,
+        static=static,
     )
 
 
@@ -805,6 +817,7 @@ def render(report, *, compact=False):
         hint = "" if status == "success" else " - see the Static checks job"
         lines.extend([f"**Static checks** {cell(status)}{hint}", ""])
     groups, replay = group_failures(report)
+    lines.extend(render_static(report.get("static"), compact, cell))
     append_issues(report, lines)
     lines.extend(["", *overview(report)])
     lines.extend(version_tables(report, compact=compact))

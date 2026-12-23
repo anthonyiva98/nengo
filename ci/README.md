@@ -366,7 +366,14 @@ setup failures. A complete hosted run normally leaves three downloads.
   configuration and installation mode. Look under the timestamped folder for
   the installation log, pytest XML and observations when available. When static
   checks run, `static/status.json` records the generation and script outcomes.
-  Individual lint messages remain in the Static checks job log.
+  The static folder also contains generation.log and static.log when captured.
+  The two existing NengoBones actions use a step-scoped Bash startup file
+  to copy only the file check and static script output. The hook leaves
+  the command exit codes unchanged. If upstream commands change, the report
+  lists missing logs. Inspect the original Static checks job in that case.
+  Tool counts describe recognized messages only. Job outcomes remain authoritative.
+  See technical.md for locations, rule IDs and messages, and combined.json
+  for structured findings under `static`. Review raw logs before sharing.
 
 Each installation first uploads a temporary artifact. Report checks that
 the paths will not collide, uploads the report, then merges the current

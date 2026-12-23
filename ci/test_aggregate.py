@@ -300,6 +300,42 @@ class AggregateTests(unittest.TestCase):
         self.assertTrue(text.startswith("start"))
         self.assertTrue(text.endswith("end"))
 
+    def test_static_evidence(self):
+        self.write("source")
+        folder = self.root / "reports-static-1" / "static"
+        folder.mkdir(parents=True)
+        status = dict(
+            revision="abcdef", generation_and_check="failure", static_script="failure"
+        )
+        (folder / "status.json").write_text(json.dumps(status))
+        old = aggregate.collect(self.root)
+        self.assertEqual(
+            old["static"]["missing_logs"], ["generation.log", "static.log"]
+        )
+        (folder / "generation.log").write_text(
+            "a.txt:\n  Content does not match template\nb.txt:\n  File not found\n"
+        )
+        (folder / "static.log").write_text(
+            "$ pylint package\nmodule.py:14:1: C0411: Import order\n"
+            "COMMAND 'pylint' FAILED\n$ isort package\nERROR: a.py Imports are incorrectly sorted\n"
+            "$ black --check package\nwould reformat b.py\n"
+            "1: T1 Title exceeds max length\n$ flake8 ci\nci/foo.py:1:2: F401 unused import\n"
+            "$ other\nCOMMAND 'other' FAILED\n"
+        )
+        report = aggregate.collect(self.root, upstream={"static": "failure"})
+        self.assertEqual(len(report["static"]["generated"]), 2)
+        self.assertEqual(len(report["static"]["findings"]), 5)
+        self.assertEqual(report["static"]["missing_logs"], [])
+        page = aggregate.render(report, compact=True)
+        self.assertIn("gitlint (1)", page)
+        self.assertIn("other failed", page)
+        self.assertNotIn("Import order", page)
+        self.assertIn("Import order", aggregate.render(report))
+        self.assertFalse(report["errors"])
+        self.assertEqual(aggregate.exit_code(report, True), 0)
+        (folder / "status.json").write_text(json.dumps(dict(status, revision="other")))
+        self.assertTrue(aggregate.collect(self.root)["errors"])
+
     def test_pair(self):
         self.write("source")
         self.write("wheel")

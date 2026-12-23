@@ -30,11 +30,15 @@ jobs:
       - name: Generate scripts and check tracked files
         id: generated
         continue-on-error: true
+        env:
+          BASH_ENV: ${{ github.workspace }}/ci/capture_static.bash
         uses: nengo/nengo-bones/actions/generate-and-check@main
 
       - name: Run static checks
         id: lint
         if: steps.generated.outputs.scripts-dir != ''
+        env:
+          BASH_ENV: ${{ github.workspace }}/ci/capture_static.bash
         uses: nengo/nengo-bones/actions/run-script@main
         with:
           name: static
@@ -47,7 +51,7 @@ jobs:
           echo "::error::NengoBones generation or file checks failed. See the generation step."
           exit 1
 
-      # Only record step outcomes. Never export the runner environment or secrets.
+      # Older or changed action commands may produce only status.json.
       - name: Record static outcomes
         if: ${{ !cancelled() }}
         env:
@@ -55,6 +59,11 @@ jobs:
           LINT: ${{ steps.lint.outcome }}
         run: |
           mkdir -p reports/static
+          for log in generation.log static.log; do
+            if [[ -f "$RUNNER_TEMP/$log" ]]; then
+              sed "s|$GITHUB_WORKSPACE/||g" "$RUNNER_TEMP/$log" > "reports/static/$log"
+            fi
+          done
           printf '{"revision":"%s","generation_and_check":"%s","static_script":"%s"}\n' \
             "$GITHUB_SHA" "$GENERATION" "$LINT" > reports/static/status.json
       - name: Upload static evidence for consolidation
