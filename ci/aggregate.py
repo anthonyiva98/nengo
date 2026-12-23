@@ -49,6 +49,24 @@ def diagnostic(text, stage):
     return None
 
 
+def read_log(folder, result, counts):
+    log = folder / "run.log"
+    if log.is_file():
+        # Older reports only record the deselected count in pytest's terminal output.
+        text = log.read_text(encoding="utf-8", errors="replace")
+        if result["stage"]:
+            result["diagnostic"] = diagnostic(text, result["stage"])
+            if result["stage"] == "pytest" and not counts:
+                result["stage"] = (
+                    "pytest plugin loading"
+                    if "Error while loading plugin" in text
+                    else "pytest (no JUnit results)"
+                )
+        matches = re.findall(r"\b(\d+) deselected\b", text)
+        if matches:
+            result["deselected"] = int(matches[-1])
+
+
 def details(folder, job):
     """Read optional evidence without letting a missing log hide a failed job."""
     counts = job.get("pytest", {})
@@ -84,21 +102,7 @@ def details(folder, job):
             for line in inventory.read_text().splitlines()
             if "==" in line and not line.startswith(("#", "nengo=="))
         )
-    log = folder / "run.log"
-    if log.is_file():
-        # Older reports only record the deselected count in pytest's terminal output.
-        text = log.read_text(encoding="utf-8", errors="replace")
-        if result["stage"]:
-            result["diagnostic"] = diagnostic(text, result["stage"])
-            if result["stage"] == "pytest" and not counts:
-                result["stage"] = (
-                    "pytest plugin loading"
-                    if "Error while loading plugin" in text
-                    else "pytest (no JUnit results)"
-                )
-        matches = re.findall(r"\b(\d+) deselected\b", text)
-        if matches:
-            result["deselected"] = int(matches[-1])
+    read_log(folder, result, counts)
     xml = folder / "pytest.xml"
     if xml.is_file():
         cases = ET.parse(xml).iter("testcase")
@@ -140,6 +144,13 @@ def compare(pair):
         )
 
 
+def index_cases(data):
+    rows = {case["key"]: case for case in data["cases"].values()}
+    if len(rows) != len(data["cases"]):
+        raise ValueError("ambiguous test identity")
+    return rows
+
+
 def parity(pair, files):
     """Compare selected cases without changing the result of either installation."""
     # A failed pytest startup has no test identities to compare. Preserve
@@ -164,13 +175,7 @@ def parity(pair, files):
             json.loads(files[m].read_text(encoding="utf-8")) for m in MODES
         )
 
-        def index(data):
-            rows = {case["key"]: case for case in data["cases"].values()}
-            if len(rows) != len(data["cases"]):
-                raise ValueError("ambiguous test identity")
-            return rows
-
-        a, b = index(source), index(wheel)
+        a, b = index_cases(source), index_cases(wheel)
         common = sorted(a.keys() & b.keys())
         result = dict(
             status="compared" if common else "no matching tests",
@@ -210,9 +215,78 @@ def parity(pair, files):
         return {"status": "unreadable or ambiguous observations"}
 
 
+def record_jobs(path, data, expected, rows, files, digest, errors):
+    for job in data["jobs"]:
+        key, mode = identity(job["target"]), job["mode"]
+        if mode not in MODES or (key, mode) not in expected:
+            raise ValueError(f"Unexpected target {key} / {mode}")
+        pair = rows.setdefault(key, {})
+        if mode in pair:
+            raise ValueError(f"Duplicate {key} / {mode}. Select one run.")
+        entry = details(path.parent / job["label"], job)
+        if entry["status"] == "passed":
+            if entry["simulation"] != "passed":
+                errors.append(f"{key} / {mode} has no successful runtime simulation.")
+            counts = entry["pytest"]
+            if job["target"]["profile"] != "runtime" and (
+                not counts
+                or counts["errors"]
+                or counts["failures"]
+                or len(entry.get("cases", [])) != counts["tests"]
+            ):
+                errors.append(
+                    f"{key} / {mode} has missing or inconsistent pytest evidence."
+                )
+        entry["policy"] = job["target"].get("policy", "")
+        pair[mode] = entry
+        files.setdefault(key, {})[mode] = (
+            path.parent / job["label"] / "observations.json"
+        )
+        if mode == "wheel":
+            entry["sha256"] = data.get("wheel_sha256")
+            if digest and entry["sha256"] != digest:
+                errors.append(f"{key} wheel digest differs from the build.")
+
+
+def mark_missing(expected, rows, upstream, errors):
+    if not expected:
+        errors.append("No installation reports to summarize.")
+    for key, mode in sorted(expected):
+        pair = rows.setdefault(key, {})
+        if mode not in pair:
+            blocked = upstream.get(mode) == "skipped"
+            pair[mode] = dict(
+                status="blocked" if blocked else "missing",
+                stage="upstream job skipped" if blocked else "no usable report",
+            )
+
+
+def compare_targets(rows, files, errors):
+    comparisons, notes = {}, []
+    for key, pair in sorted(rows.items()):
+        result = parity(pair, files.get(key, {}))
+        if result is not None:
+            comparisons[key] = result
+            if result["status"] == "no matching tests":
+                errors.append(f"{key} has no shared test IDs. Cannot compare inputs.")
+        notes.extend(f"{key} - {note}" for note in compare(pair))
+    return comparisons, notes
+
+
+def record_run_failure(path, data, run_errors):
+    if data["status"] != "passed" and (
+        data.get("failed_stage")
+        or all(job["status"] == "passed" for job in data["jobs"])
+    ):
+        run_errors.append(
+            f"{path.parent.name} {data['status']} during "
+            + (data.get("failed_stage") or "run setup or cleanup")
+        )
+
+
 def collect(root, plan=None, upstream=None, revision=None, digest=None):
     """Compare observed jobs with the plan, including jobs that produced no files."""
-    errors, notes, rows, expected = [], [], {}, set()
+    errors, rows, expected = [], {}, set()
     upstream = upstream or {}
     run_errors = []
     files = {}
@@ -233,46 +307,8 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
                 expected.update(
                     (identity(t), m) for t in data["targets"] for m in modes
                 )
-            if data["status"] != "passed" and (
-                data.get("failed_stage")
-                or all(job["status"] == "passed" for job in data["jobs"])
-            ):
-                run_errors.append(
-                    f"{path.parent.name} {data['status']} during "
-                    + (data.get("failed_stage") or "run setup or cleanup")
-                )
-            for job in data["jobs"]:
-                key, mode = identity(job["target"]), job["mode"]
-                if mode not in MODES or (key, mode) not in expected:
-                    raise ValueError(f"Unexpected target {key} / {mode}")
-                pair = rows.setdefault(key, {})
-                if mode in pair:
-                    raise ValueError(f"Duplicate {key} / {mode}. Select one run.")
-                entry = details(path.parent / job["label"], job)
-                if entry["status"] == "passed":
-                    if entry["simulation"] != "passed":
-                        errors.append(
-                            f"{key} / {mode} has no successful runtime simulation."
-                        )
-                    counts = entry["pytest"]
-                    if job["target"]["profile"] != "runtime" and (
-                        not counts
-                        or counts["errors"]
-                        or counts["failures"]
-                        or len(entry.get("cases", [])) != counts["tests"]
-                    ):
-                        errors.append(
-                            f"{key} / {mode} has missing or inconsistent pytest evidence."
-                        )
-                entry["policy"] = job["target"].get("policy", "")
-                pair[mode] = entry
-                files.setdefault(key, {})[mode] = (
-                    path.parent / job["label"] / "observations.json"
-                )
-                if mode == "wheel":
-                    entry["sha256"] = data.get("wheel_sha256")
-                    if digest and entry["sha256"] != digest:
-                        errors.append(f"{key} wheel digest differs from the build.")
+            record_run_failure(path, data, run_errors)
+            record_jobs(path, data, expected, rows, files, digest, errors)
         except (
             OSError,
             ValueError,
@@ -284,24 +320,8 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
             errors.append(
                 f"Cannot use {path.parent.name}/summary.json or its evidence: {exc}"
             )
-    if not expected:
-        errors.append("No installation reports to summarize.")
-    for key, mode in sorted(expected):
-        pair = rows.setdefault(key, {})
-        if mode not in pair:
-            blocked = upstream.get(mode) == "skipped"
-            pair[mode] = dict(
-                status="blocked" if blocked else "missing",
-                stage="upstream job skipped" if blocked else "no usable report",
-            )
-    comparisons = {}
-    for key, pair in sorted(rows.items()):
-        result = parity(pair, files.get(key, {}))
-        if result is not None:
-            comparisons[key] = result
-            if result["status"] == "no matching tests":
-                errors.append(f"{key} has no shared test IDs. Cannot compare inputs.")
-        notes.extend(f"{key} - {note}" for note in compare(pair))
+    mark_missing(expected, rows, upstream, errors)
+    comparisons, notes = compare_targets(rows, files, errors)
     jobs = [j for pair in rows.values() for j in pair.values()]
     passed = sum(j["status"] == "passed" for j in jobs)
     ok = (
@@ -348,8 +368,7 @@ def cell(value):
     )
 
 
-def version_tables(report):
-    """Group matching environments, keeping dependency boundaries distinct."""
+def group_targets(report):
     groups = {}
     for key, pair in sorted(report["targets"].items()):
         match = re.match(r"([^-]+)-py(\d+)\.(\d+)-([^-]+)", key)
@@ -387,6 +406,59 @@ def version_tables(report):
         if policy:
             deps = policy + " / " + deps
         groups.setdefault((version, profile, deps), []).append((label, pair))
+    return groups
+
+
+def failure_columns(rows, failures):
+    # Align Windows path parameters with an existing slash spelling only
+    # for display. Never collapse two distinct IDs in the same OS.
+    names = set().union(*failures)
+    display = {}
+    for index, cases in enumerate(failures):
+        for name in cases:
+            alias = name
+            if rows[index // 2][0] == "Windows":
+                candidate = name.replace("\\\\", "/")
+                if candidate in names and not any(
+                    candidate in group
+                    for group in failures[index // 2 * 2 : index // 2 * 2 + 2]
+                ):
+                    alias = candidate
+            display.setdefault(alias, set()).add(index)
+    return display
+
+
+def installation_rows(rows, lines):
+    columns, failures = [], []
+    for label, pair in rows:
+        statuses = []
+        for mode in MODES:
+            job = pair.get(mode, {})
+            columns.append(f"{cell(label)} {mode.title()}")
+            cases = set(job.get("failures", []))
+            failures.append(cases)
+            status = job.get("status", "-")
+            if cases:
+                status += f" ({len(cases)})"
+            elif job.get("stage"):
+                status += " - " + job["stage"]
+            statuses.append(cell(status))
+        source, wheel = failures[-2:]
+        counts = "- | - | -"
+        if all("failures" in pair.get(mode, {}) for mode in MODES):
+            counts = (
+                f"{len(source & wheel)} | {len(source - wheel)} | {len(wheel - source)}"
+            )
+        lines.append(
+            f"| **{cell(label)}** | {statuses[0]} | {statuses[1]} | {counts} |"
+        )
+    lines.append("")
+    return columns, failures
+
+
+def version_tables(report):
+    """Group matching environments, keeping dependency boundaries distinct."""
+    groups = group_targets(report)
 
     lines = []
     previous = None
@@ -403,43 +475,8 @@ def version_tables(report):
                 "|---|---|---|---:|---:|---:|",
             ]
         )
-        columns, failures = [], []
-        for label, pair in rows:
-            statuses = []
-            for mode in MODES:
-                job = pair.get(mode, {})
-                columns.append(f"{cell(label)} {mode.title()}")
-                cases = set(job.get("failures", []))
-                failures.append(cases)
-                status = job.get("status", "-")
-                if cases:
-                    status += f" ({len(cases)})"
-                elif job.get("stage"):
-                    status += " - " + job["stage"]
-                statuses.append(cell(status))
-            source, wheel = failures[-2:]
-            counts = "- | - | -"
-            if all("failures" in pair.get(mode, {}) for mode in MODES):
-                counts = f"{len(source & wheel)} | {len(source - wheel)} | {len(wheel - source)}"
-            lines.append(
-                f"| **{cell(label)}** | {statuses[0]} | {statuses[1]} | {counts} |"
-            )
-        lines.append("")
-        # Align Windows path parameters with an existing slash spelling only
-        # for display. Never collapse two distinct IDs in the same OS.
-        names = set().union(*failures)
-        display = {}
-        for index, cases in enumerate(failures):
-            for name in cases:
-                alias = name
-                if rows[index // 2][0] == "Windows":
-                    candidate = name.replace("\\\\", "/")
-                    if candidate in names and not any(
-                        candidate in group
-                        for group in failures[index // 2 * 2 : index // 2 * 2 + 2]
-                    ):
-                        alias = candidate
-                display.setdefault(alias, set()).add(index)
+        columns, failures = installation_rows(rows, lines)
+        display = failure_columns(rows, failures)
         if display:
             lines.extend(
                 [
@@ -477,25 +514,7 @@ def runtime_details(report):
     return lines + ["", "</details>", ""]
 
 
-def failure_summary(report):
-    """Lead with actionable failures. Retain complete timings in combined.json."""
-    lines = [
-        (
-            "## Nengo CI - FAILED"
-            if report["status"] == "failed"
-            else "## Nengo CI - INCOMPLETE"
-        ),
-        "",
-        f"Commit `{cell(report['revision'] or 'unknown')[:12]}`",
-        "",
-    ]
-    totals = report["pytest"]
-    lines += [
-        f"**{report['passed']} / {report['expected']} installations passed** | "
-        f"{totals.get('failures', 0)} failures | {totals.get('errors', 0)} errors | "
-        f"{report['simulations']} simulations passed",
-        "",
-    ]
+def group_failures(report):
     groups, replay = {}, []
     for key, pair in sorted(report["targets"].items()):
         for mode in MODES:
@@ -529,6 +548,58 @@ def failure_summary(report):
                         "",
                     ]
                 )
+    return groups, replay
+
+
+def append_failure_details(lines, groups):
+    if groups:
+        lines.extend(
+            ["", "<details><summary>Failure details and target IDs</summary>", ""]
+        )
+    for (key, status, stage, diagnostic, versions, failed), modes in groups.items():
+        lines.extend([f"### {cell(stage)} - {cell(status)} ({' + '.join(modes)})", ""])
+        if diagnostic:
+            lines.extend(["    " + line for line in diagnostic.splitlines()])
+            lines.append("")
+        if failed:
+            lines.extend(f"- `{cell(name)}`" for name in failed[:10])
+            if len(failed) > 10:
+                lines.append("See combined.json for all failures.")
+            lines.append("")
+        lines.extend([f"Target `{cell(key)}`", ""])
+        if versions:
+            lines.extend([" / ".join(cell(v) for v in versions), ""])
+        if status == "failed":
+            lines.extend(
+                [
+                    "See `run.log` in the affected installation report for the full error.",
+                    "",
+                ]
+            )
+    if groups:
+        lines.extend(["</details>", ""])
+
+
+def failure_summary(report):
+    """Lead with actionable failures. Retain complete timings in combined.json."""
+    lines = [
+        (
+            "## Nengo CI - FAILED"
+            if report["status"] == "failed"
+            else "## Nengo CI - INCOMPLETE"
+        ),
+        "",
+        f"Commit `{cell(report['revision'] or 'unknown')[:12]}`",
+        "",
+    ]
+    totals = report["pytest"]
+    lines += [
+        f"**{report['passed']} / {report['expected']} installations passed** | "
+        f"{totals.get('failures', 0)} failures | {totals.get('errors', 0)} errors | "
+        f"{report['simulations']} simulations passed",
+        "",
+    ]
+    groups, replay = group_failures(report)
     if "static" in report["upstream"]:
         status = report["upstream"]["static"]
         hint = "" if status == "success" else " - see the Static checks job"
@@ -566,32 +637,7 @@ def failure_summary(report):
     for issue in report["run_errors"]:
         lines.append(f"- **Run error** `{cell(issue)}`")
     lines.extend(["", *runtime_details(report)])
-    if groups:
-        lines.extend(
-            ["", "<details><summary>Failure details and target IDs</summary>", ""]
-        )
-    for (key, status, stage, diagnostic, versions, failed), modes in groups.items():
-        lines.extend([f"### {cell(stage)} - {cell(status)} ({' + '.join(modes)})", ""])
-        if diagnostic:
-            lines.extend(["    " + line for line in diagnostic.splitlines()])
-            lines.append("")
-        if failed:
-            lines.extend(f"- `{cell(name)}`" for name in failed[:10])
-            if len(failed) > 10:
-                lines.append("See combined.json for all failures.")
-            lines.append("")
-        lines.extend([f"Target `{cell(key)}`", ""])
-        if versions:
-            lines.extend([" / ".join(cell(v) for v in versions), ""])
-        if status == "failed":
-            lines.extend(
-                [
-                    "See `run.log` in the affected installation report for the full error.",
-                    "",
-                ]
-            )
-    if groups:
-        lines.extend(["</details>", ""])
+    append_failure_details(lines, groups)
     if replay:
         lines.extend(
             [
@@ -623,41 +669,7 @@ def exit_code(report, hosted):
     return int(report["status"] != "passed")
 
 
-def render(report):
-    if report["status"] != "passed":
-        return failure_summary(report)
-    lines = [
-        f"## Nengo CI - {report['status'].upper()}",
-        "",
-        f"Commit `{cell(report['revision'] or 'unknown')[:12]}`",
-        "",
-        f"**{report['passed']} / {report['expected']} installations passed**",
-        "",
-    ]
-    counts = report["pytest"]
-    lines += [
-        f"Runtime simulations passed **{report['simulations']}** / "
-        f"pytest results **{counts.get('tests', 0)}** "
-        f"({counts.get('failures', 0)} failed, {counts.get('errors', 0)} errors, "
-        f"{counts.get('skipped', 0)} skipped) / "
-        f"Observations **{len(report['observations'])}**",
-        "",
-    ]
-    if report["upstream"]:
-        lines += [
-            " / ".join(
-                f"{cell(k)} **{cell(v)}**" for k, v in report["upstream"].items()
-            ),
-            "",
-        ]
-    lines += [
-        "",
-        *version_tables(report),
-        "<details><summary>Installation details and runtime</summary>",
-        "",
-        "| Target | Install | Result | Python | NumPy | Simulation | pytest | Runner time |",
-        "|---|---|---|---|---|---|---|---:|",
-    ]
+def installation_details(report, lines):
     replay, timings = [], []
     for key, pair in sorted(report["targets"].items()):
         for mode in MODES:
@@ -720,6 +732,45 @@ def render(report):
                         "",
                     ]
                 )
+    return replay, timings
+
+
+def render(report):
+    if report["status"] != "passed":
+        return failure_summary(report)
+    lines = [
+        f"## Nengo CI - {report['status'].upper()}",
+        "",
+        f"Commit `{cell(report['revision'] or 'unknown')[:12]}`",
+        "",
+        f"**{report['passed']} / {report['expected']} installations passed**",
+        "",
+    ]
+    counts = report["pytest"]
+    lines += [
+        f"Runtime simulations passed **{report['simulations']}** / "
+        f"pytest results **{counts.get('tests', 0)}** "
+        f"({counts.get('failures', 0)} failed, {counts.get('errors', 0)} errors, "
+        f"{counts.get('skipped', 0)} skipped) / "
+        f"Observations **{len(report['observations'])}**",
+        "",
+    ]
+    if report["upstream"]:
+        lines += [
+            " / ".join(
+                f"{cell(k)} **{cell(v)}**" for k, v in report["upstream"].items()
+            ),
+            "",
+        ]
+    lines += [
+        "",
+        *version_tables(report),
+        "<details><summary>Installation details and runtime</summary>",
+        "",
+        "| Target | Install | Result | Python | NumPy | Simulation | pytest | Runner time |",
+        "|---|---|---|---|---|---|---|---:|",
+    ]
+    replay, timings = installation_details(report, lines)
     lines += [
         "",
         "Installation times exclude shared build, snapshot, hosted setup and uploads.",

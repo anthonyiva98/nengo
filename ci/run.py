@@ -209,32 +209,7 @@ def validate(work, tree, mode, wheel, args, row, report):
             report.junit()
 
 
-def main():
-    """Resolve CLI options into host-compatible jobs and finalize the run report."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reports", type=Path, default=ROOT / ".ci-reports")
-    parser.add_argument("--python")
-    parser.add_argument(
-        "--target-python", type=Path, help="Interpreter executable path"
-    )
-    parser.add_argument(
-        "--job", help="Exact matrix ID from matrix.py (defaults to all)"
-    )
-    parser.add_argument("--selection", choices=matrix.SELECTIONS)
-    parser.add_argument("--versions", choices=matrix.STRATEGIES, default="reference")
-    parser.add_argument("--wheel", type=Path, help="Reuse a wheel with --sha256")
-    parser.add_argument("--sha256")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--numpy", help="Exact NumPy version")
-    parser.add_argument("--constraints", type=Path)
-    parser.add_argument(
-        "--install", choices=["source", "wheel", "both"], default="both"
-    )
-    parser.add_argument("--profile", choices=matrix.PROFILES)
-    parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
-    args = parser.parse_args()
-    if args.pytest_args[:1] == ["--"]:
-        args.pytest_args.pop(0)
+def select_targets(parser, args):
     data = matrix.load()
     system = {"win32": "windows", "linux": "linux", "darwin": "macos"}[sys.platform]
     if args.job is not None:
@@ -263,6 +238,10 @@ def main():
                 data, py, system, args.profile or "runtime", args.versions, args.numpy
             )
         ]
+    return rows
+
+
+def validate_options(parser, args, rows):
     if not rows:
         parser.error("No targets for this platform")
     if args.pytest_args and all(r["profile"] == "runtime" for r in rows):
@@ -279,6 +258,36 @@ def main():
         if not args.target_python.is_file():
             parser.error(f"Missing interpreter: {args.target_python}")
         interpreter(args.target_python, rows[0]["python"])
+
+
+def main():
+    """Resolve CLI options into host-compatible jobs and finalize the run report."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reports", type=Path, default=ROOT / ".ci-reports")
+    parser.add_argument("--python")
+    parser.add_argument(
+        "--target-python", type=Path, help="Interpreter executable path"
+    )
+    parser.add_argument(
+        "--job", help="Exact matrix ID from matrix.py (defaults to all)"
+    )
+    parser.add_argument("--selection", choices=matrix.SELECTIONS)
+    parser.add_argument("--versions", choices=matrix.STRATEGIES, default="reference")
+    parser.add_argument("--wheel", type=Path, help="Reuse a wheel with --sha256")
+    parser.add_argument("--sha256")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--numpy", help="Exact NumPy version")
+    parser.add_argument("--constraints", type=Path)
+    parser.add_argument(
+        "--install", choices=["source", "wheel", "both"], default="both"
+    )
+    parser.add_argument("--profile", choices=matrix.PROFILES)
+    parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.pytest_args[:1] == ["--"]:
+        args.pytest_args.pop(0)
+    rows = select_targets(parser, args)
+    validate_options(parser, args, rows)
     for row in rows:
         print(row, flush=True)
     if args.dry_run:
@@ -319,6 +328,33 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def prepare_wheel(work, tree, args, report):
+    with report.stage("wheel reuse" if args.wheel else "distribution build"):
+        if args.wheel:
+            wheel = work / args.wheel.name
+            shutil.copyfile(args.wheel, wheel)
+        else:
+            wheel = build(report, work, tree)
+        sha = digest(wheel)
+        report.data["wheel_sha256"] = sha
+        if args.sha256 and sha != args.sha256.lower():
+            raise ValueError("Wheel SHA256 mismatch")
+    return wheel
+
+
+def run_installation(work, tree, mode, wheel, args, row, report):
+    if mode == "wheel":
+        with report.stage("verify wheel"):
+            if digest(wheel) != report.data["wheel_sha256"]:
+                raise ValueError("Wheel changed during run")
+    job = tempfile.TemporaryDirectory(dir=work)
+    try:
+        validate(Path(job.name), tree, mode, wheel, args, row, report)
+    finally:
+        with report.stage("environment cleanup"):
+            job.cleanup()
+
+
 def execute(work, rows, args, report):
     """Prepare shared artifacts and run each installation independently."""
     modes = ["wheel", "source"] if args.install == "both" else [args.install]
@@ -330,16 +366,7 @@ def execute(work, rows, args, report):
     wheel = None
     if "wheel" in modes:
         try:
-            with report.stage("wheel reuse" if args.wheel else "distribution build"):
-                if args.wheel:
-                    wheel = work / args.wheel.name
-                    shutil.copyfile(args.wheel, wheel)
-                else:
-                    wheel = build(report, work, tree)
-                sha = digest(wheel)
-                report.data["wheel_sha256"] = sha
-                if args.sha256 and sha != args.sha256.lower():
-                    raise ValueError("Wheel SHA256 mismatch")
+            wheel = prepare_wheel(work, tree, args, report)
         except (subprocess.CalledProcessError, OSError, ValueError) as exc:
             print(f"Wheel unavailable: {exc}", file=sys.stderr)
             failures["wheel preparation"] = 1
@@ -368,16 +395,7 @@ def execute(work, rows, args, report):
                 report.note(f"{job_info} Running {label} ({row['reason']})")
                 with report.job(label, row, mode):
                     report.current["reproduce"] = replay
-                    if mode == "wheel":
-                        with report.stage("verify wheel"):
-                            if digest(wheel) != sha:
-                                raise ValueError("Wheel changed during run")
-                    job = tempfile.TemporaryDirectory(dir=work)
-                    try:
-                        validate(Path(job.name), tree, mode, wheel, args, row, report)
-                    finally:
-                        with report.stage("environment cleanup"):
-                            job.cleanup()
+                    run_installation(work, tree, mode, wheel, args, row, report)
             except (subprocess.CalledProcessError, OSError, ValueError) as exc:
                 failures[label] = getattr(exc, "returncode", 1)
                 print(f"{label} failed: {exc}", file=sys.stderr)

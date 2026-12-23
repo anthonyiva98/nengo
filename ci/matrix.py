@@ -33,9 +33,7 @@ def version(value):
     return tuple(map(int, value.split(".")))
 
 
-def load(path=CI / "matrix.toml"):
-    """Validate the configuration and check each default plan for conflicts."""
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
+def expand_pins(data):
     supported = data["python"]
     legacy = data["experimental"]
     require(
@@ -63,6 +61,13 @@ def load(path=CI / "matrix.toml"):
             f"Invalid NumPy range for {py}",
         )
         supported[py] = pins
+    return supported
+
+
+def load(path=CI / "matrix.toml"):
+    """Validate the configuration and check each default plan for conflicts."""
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    supported = expand_pins(data)
     for name, allowed in (
         ("platforms", SYSTEMS),
         ("quick", supported),
