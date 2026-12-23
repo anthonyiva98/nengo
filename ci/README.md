@@ -67,7 +67,8 @@ Each Python row sets a NumPy floor candidate and a reference version. Tool
 versions inherit from `[reference_tools]` unless a Python row overrides them.
 Only the Linux boundary table lists additional fixed probes. A dash means
 there is no tool pin for that row.
-Counts use reference pins, three platforms and paired source and wheel runs.
+Workflow counts use Linux and Windows. Local selections include macOS.
+Each target has a source and a wheel installation.
 The proposed TensorFlow check stays outside these counts until verified.
 The source run owns the setup script and example notebook tests. Both
 installations run the shared package tests.
@@ -92,8 +93,8 @@ installations run the shared package tests.
 | --- | --- | --- | --- |
 | pr | 3.8, 3.13, 3.15 | 7 | 14 |
 | health | 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15 | 17 | 34 |
-| release | 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15 | 36 | 72 |
-| dependencies | 3.8, 3.9, 3.11, 3.13, 3.15 | 19 | 38 |
+| release | 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14, 3.15 | 38 | 76 |
+| dependencies | 3.8, 3.9, 3.11, 3.13, 3.15 | 21 | 42 |
 | smoke | 3.13 | 3 | 6 |
 | quick | 3.8, 3.13, 3.15 | 10 | 20 |
 | extended | 3.8, 3.10, 3.11, 3.13, 3.14, 3.15 | 24 | 48 |
@@ -134,7 +135,8 @@ for base jobs. The default workflow uses reference versions.
 | Strategy | NumPy at runtime | Test tools for Basic and Full |
 | --- | --- | --- |
 | reference | Fixed reference version | Selected direct dependencies pinned |
-| minimum | Fixed NumPy floor candidate | Resolved by pip |
+| numpy-floor | Per-Python NumPy floor | Reference pytest, pip resolves remaining packages |
+| latest-extras | Resolved by pip | Reference pytest, pip resolves remaining packages |
 | latest | Resolved by pip | Resolved by pip |
 
 ### Which boundaries to test
@@ -152,7 +154,7 @@ for base jobs. The default workflow uses reference versions.
   Compare the generated table before committing a shared default change.
 - Use latest for dependency discovery. In a fresh environment pip first
   resolves the runtime, then adds the requested tools keeping NumPy fixed.
-  No reference tool pins apply to base jobs. Platform rules still apply.
+  No reference tool pins apply to latest base jobs. Platform rules still apply.
   Inspect the actual inventories before attributing a failure to one package.
 - Keep documentation and build tools in their own checks. Review declared
   lower bounds for extras separately. CI does not certify every combination
@@ -165,7 +167,7 @@ Do not apply the temporary pytest constraint to the discovery run.
 
 Compare plans without installing packages.
 
-    py -3.13 ci\matrix.py --selection quick --versions minimum
+    py -3.13 ci\matrix.py --selection quick --versions numpy-floor
     py -3.13 ci\matrix.py --selection quick --versions reference
     py -3.13 ci\matrix.py --selection quick --versions latest
 
@@ -183,8 +185,12 @@ The validation jobs are restricted to anthonyiva98/nengo during migration.
 | Dependency Compatibility | dependencies | First day of each month at 15:17 UTC |
 
 PR uses Quick on Linux and Windows. Health adds all Linux reference and
-boundary targets. Dependencies tests the NumPy floor and latest resolution
-on Quick plus fixed Linux boundaries. Release combines all Linux and Windows
+boundary targets. Dependencies runs numpy-floor and latest on Quick plus
+fixed Linux boundaries. Two additional Linux rows use latest-extras on the
+reference interpreter (Basic and Full) to isolate test driver incompatibility.
+All rows check the runtime before adding extras. The numpy-floor strategy
+replaces the former minimum option. It does not minimize test dependencies.
+Release combines all Linux and Windows
 reference targets with Dependencies in one run. These checks do not certify
 all transitive dependency minima. macOS remains available in local selections
 such as quick. Experimental interpreters remain preview only.
@@ -248,20 +254,17 @@ the job exposes selected step outputs to jobs that list it in `needs`.
 
 | Value | Producer | Consumer |
 | --- | --- | --- |
-| Target list | `steps.plan.outputs.matrix` | Both strategies decode `needs.plan.outputs.matrix` with `fromJSON` |
-| Target ID | The current row's `job` field from `matrix.py` | `matrix.job` labels the job and becomes `JOB_ID` for `ci/run.py --job` |
+| Target list | `steps.plan.outputs.matrix` | Both calls pass the plan to `fromJSON(inputs.targets)` |
+| Target ID | The current row's `job` field from `matrix.py` | `matrix.job` becomes `JOB_ID` for `ci/run.py --job` |
 | Target interpreter | `matrix.python` selects the version for the setup step | `steps.target.outputs.python-path` becomes `TARGET` for `--target-python` |
 | Wheel digest | `steps.hash.outputs.sha256` | Wheel passes `needs.build.outputs.sha256` to `--sha256` |
 | Distribution files | Build uploads the `distributions` artifact | Wheel downloads the files into `dist/` |
 
-The YAML alias `*test_strategy` repeats the matrix definition.
-`*setup_target_python` repeats only the interpreter setup step.
-Each job runs its own copy. In report names, `github.job` identifies
-the installation method (`source` or `wheel`) and `matrix.job` identifies
-the compatibility target.
+Source and Wheel call ci-install.yml separately. The installation mode
+and matrix job ID identify each report. Only Wheel needs the build output.
 
 The shared `&launcher` step selects Python for the CI scripts before
-the planner reads the matrix. Change this version in the workflow.
+the planner reads the matrix. Keep it aligned with ci-install.yml.
 Change Nengo test versions in `ci/matrix.toml`. When updating an action,
 verify the release commit in that action's repository and update both
 the pinned SHA and its adjacent release comment.
@@ -277,7 +280,7 @@ or the JSON include entry. Run it on the matching OS.
 
 Job IDs are independent of ordering. The default lookup searches all regular
 targets. Add --selection quick or --selection pr to require membership.
-Use the same --versions strategy as the preview. A pinned suffix distinguishes
+Use the same --versions strategy as the preview. A reference suffix distinguishes
 boundary tests that keep reference tool pins. Each job runs both installation
 methods unless --install source or --install wheel is specified.
 

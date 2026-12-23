@@ -91,92 +91,23 @@ jobs:
 
   # A packaging failure should still leave us with independent source results.
   source:
+    name: Source
     needs: plan
-    name: >-
-      Source / ${{ matrix.os == 'windows' && 'Windows' || 'Linux' }}
-      Python ${{ matrix.python }} / ${{ matrix.profile }} /
-      NumPy ${{ matrix.pins.numpy || 'latest' }} (${{ matrix.policy }})
-    # Keep both install modes on the same architecture within each run.
-    # Ubuntu 24.04 has setup-python builds for 3.8 and 3.9 as well as newer targets.
-    runs-on: &test_runner >-
-      ${{ fromJSON('{"linux":"ubuntu-24.04","windows":"windows-latest"}')[matrix.os] }}
-    timeout-minutes: 30
-    # Expand the plan first. Each row supplies matrix.job and matrix.python.
-    strategy: &test_strategy
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
-      - *checkout
-      - *launcher
-      - &setup_target_python
-        name: Set up target Python ${{ matrix.python }}
-        id: target
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-          # Keep the modern launcher on PATH when the target uses older Python.
-          update-environment: false
-      - name: Validate source
-        # Use Git Bash on Windows for the same quoting and line continuations.
-        shell: bash
-        env:
-          TARGET: ${{ steps.target.outputs.python-path }}
-          JOB_ID: ${{ matrix.job }}
-          PROFILE: ${{ matrix.profile }}
-        run: |
-          # Runtime runs the NumPy-only checks without pytest.
-          pytest_args=()
-          if [[ "$PROFILE" != runtime ]]; then
-            pytest_args=(-- -q --tb=short)
-          fi
-          python ci/run.py --selection "$CI_SELECTION" --job "$JOB_ID" --target-python "$TARGET" \
-            --reports reports --install source "${pytest_args[@]}"
-      - &reports
-        name: Upload available reports even after a failed check
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reports-${{ github.job }}-${{ matrix.job }}-${{ github.run_attempt }}
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 7
+    uses: ./.github/workflows/ci-install.yml
+    with:
+      mode: source
+      selection: ${{ inputs.selection }}
+      targets: ${{ needs.plan.outputs.matrix }}
 
   wheel:
+    name: Wheel
     needs: [plan, build]
-    name: >-
-      Wheel / ${{ matrix.os == 'windows' && 'Windows' || 'Linux' }}
-      Python ${{ matrix.python }} / ${{ matrix.profile }} /
-      NumPy ${{ matrix.pins.numpy || 'latest' }} (${{ matrix.policy }})
-    runs-on: *test_runner
-    timeout-minutes: 30
-    # Reuse the entire strategy, including the lookup of needs.plan.outputs.matrix.
-    strategy: *test_strategy
-    steps:
-      - *checkout
-      - *launcher
-      - *setup_target_python
-      - name: Download distributions from this run
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: distributions
-          path: dist
-      - name: Validate wheel
-        shell: bash
-        env:
-          TARGET: ${{ steps.target.outputs.python-path }}
-          JOB_ID: ${{ matrix.job }}
-          PROFILE: ${{ matrix.profile }}
-          SHA256: ${{ needs.build.outputs.sha256 }}
-        run: |
-          # Runtime runs the NumPy-only checks without pytest.
-          pytest_args=()
-          if [[ "$PROFILE" != runtime ]]; then
-            pytest_args=(-- -q --tb=short)
-          fi
-          python ci/run.py --selection "$CI_SELECTION" --job "$JOB_ID" --target-python "$TARGET" \
-            --reports reports --install wheel --wheel dist/*.whl --sha256 "$SHA256" \
-            "${pytest_args[@]}"
-      - *reports
+    uses: ./.github/workflows/ci-install.yml
+    with:
+      mode: wheel
+      selection: ${{ inputs.selection }}
+      targets: ${{ needs.plan.outputs.matrix }}
+      sha256: ${{ needs.build.outputs.sha256 }}
 
   summary:
     name: Report - Compatibility summary

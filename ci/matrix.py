@@ -13,7 +13,7 @@ import tomllib
 
 CI = Path(__file__).resolve().parent
 PROFILES = ("runtime", "basic", "full")
-STRATEGIES = ("reference", "minimum", "latest")
+STRATEGIES = ("reference", "numpy-floor", "latest", "latest-extras")
 WORKFLOWS = ("pr", "health", "release", "dependencies")
 SELECTIONS = WORKFLOWS + ("smoke", "quick", "extended", "all", "experimental")
 SYSTEMS = ("linux", "windows", "macos")
@@ -119,7 +119,8 @@ def target(data, py, system, profile, strategy="reference", numpy=None, reason="
     chosen = (
         numpy
         or {
-            "minimum": pins["min_numpy"],
+            "numpy-floor": pins["min_numpy"],
+            "latest-extras": None,
             "reference": pins["reference_numpy"],
             "latest": None,
         }[strategy]
@@ -128,6 +129,9 @@ def target(data, py, system, profile, strategy="reference", numpy=None, reason="
     if chosen:
         version(chosen)
         constraints["numpy"] = chosen
+    # Keep the test driver stable while probing the floor or optional packages.
+    if strategy in ("numpy-floor", "latest-extras") and profile != "runtime":
+        constraints["pytest"] = pins["pytest"]
     if strategy == "reference" and profile != "runtime":
         for name in (TOOLS if profile == "full" else TOOLS[:2]):
             constraints[name] = pins[name]
@@ -162,8 +166,18 @@ def workflow_plan(data, selection):
         ]
     # Fixed boundaries are already in the release reference plan.
     discovery = [
-        row for strategy in ("minimum", "latest") for row in hosted("quick", strategy)
+        row
+        for strategy in ("numpy-floor", "latest")
+        for row in hosted("quick", strategy)
     ]
+    # Pair discovery with a known pytest on the reference interpreter.
+    discovery.extend(
+        row
+        for row in hosted("all", "latest-extras")
+        if row["os"] == "linux"
+        and row["python"] == data["reference"]
+        and not row.get("boundary")
+    )
     if selection == "release":
         rows = reference + discovery
     else:
@@ -245,10 +259,10 @@ def plan(data, selection, strategy="reference"):
         require(key not in seen, f"Duplicate target {key}")
         seen.add(key)
         numpy = row["pins"].get("numpy", "latest")
-        # Boundary rows retain reference tool pins even in minimum/latest plans.
+        # Boundary rows retain reference tool pins even in discovery plans.
         suffix = strategy
-        if strategy != "reference" and "pytest" in row["pins"]:
-            suffix += "-pinned"
+        if row.get("boundary"):
+            suffix = "reference"
         row["policy"] = suffix
         row["job"] = (
             f"{row['os']}-py{row['python']}-{row['profile']}-np{numpy}-{suffix}"

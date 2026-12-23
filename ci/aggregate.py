@@ -142,6 +142,19 @@ def compare(pair):
 
 def parity(pair, files):
     """Compare selected cases without changing the result of either installation."""
+    # A failed pytest startup has no test identities to compare. Preserve
+    # missing artifacts and genuinely disjoint collected suites as errors.
+    if all(mode in pair for mode in MODES):
+        blocked = [
+            f"{mode}: {job['stage']}"
+            for mode, job in pair.items()
+            if job.get("status") == "failed"
+            and not job.get("cases")
+            and (job.get("stage") or "").startswith("pytest")
+            and not (job.get("pytest") or {}).get("tests")
+        ]
+        if blocked:
+            return dict(status="unavailable", reason=", ".join(blocked))
     if not any(path.is_file() for path in files.values()):
         return None  # Runtime-only and pre-instrumentation reports.
     if any(m not in files or not files[m].is_file() for m in MODES):
@@ -251,6 +264,7 @@ def collect(root, plan=None, upstream=None, revision=None, digest=None):
                         errors.append(
                             f"{key} / {mode} has missing or inconsistent pytest evidence."
                         )
+                entry["policy"] = job["target"].get("policy", "")
                 pair[mode] = entry
                 files.setdefault(key, {})[mode] = (
                     path.parent / job["label"] / "observations.json"
@@ -352,13 +366,26 @@ def version_tables(report):
             pins = sorted(
                 pin
                 for pin in job.get("pins", [])
-                if pin.lower().startswith(("numpy==", "pluggy==", "pytest=="))
+                if pin.lower().startswith(
+                    (
+                        "numpy==",
+                        "pluggy==",
+                        "pytest==",
+                        "scipy==",
+                        "scikit-learn==",
+                        "matplotlib==",
+                        "jupyter==",
+                    )
+                )
             )
             versions.setdefault(" / ".join(pins) or "Unavailable", []).append(mode)
         deps = " / ".join(
             (f"{modes[0]}: " if len(versions) > 1 else "") + pins
             for pins, modes in versions.items()
         )
+        policy = next((j["policy"] for j in pair.values() if j.get("policy")), "")
+        if policy:
+            deps = policy + " / " + deps
         groups.setdefault((version, profile, deps), []).append((label, pair))
 
     lines = []
@@ -502,6 +529,18 @@ def failure_summary(report):
                         "",
                     ]
                 )
+    unavailable = Counter(
+        item["reason"]
+        for item in report["parity"].values()
+        if item["status"] == "unavailable"
+    )
+    for reason, count in unavailable.items():
+        lines.extend(
+            [
+                f"Source/wheel comparison unavailable for {count} target(s) ({cell(reason)}).",
+                "",
+            ]
+        )
     lines.extend(version_tables(report))
     for job, status in report["upstream"].items():
         if status != "success" and (

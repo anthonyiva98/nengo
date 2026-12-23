@@ -265,7 +265,17 @@ class AggregateTests(unittest.TestCase):
             (folder / "run.log").write_text(
                 'Error while loading plugin "example".\npluggy.PluginValidationError: bad signature\n'
             )
-        md = aggregate.render(aggregate.collect(self.root))
+            (folder / "observations.json").write_text(
+                '{"cases": {}, "environment": {}}'
+            )
+        result = aggregate.collect(
+            self.root, self.plan, dict(source="failure", wheel="failure")
+        )
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(aggregate.exit_code(result, True), 0)
+        md = aggregate.render(result)
+        self.assertIn("comparison unavailable", md)
         self.assertEqual(md.count("bad signature"), 1)
         self.assertIn("pytest plugin loading", md)
         self.assertIn("pytest==9.1.0", md)

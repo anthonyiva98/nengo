@@ -1,0 +1,85 @@
+name: Internal - Installation Tests
+on:
+  workflow_call:
+    inputs:
+      selection:
+        required: true
+        type: string
+      targets:
+        required: true
+        type: string
+      mode:
+        required: true
+        type: string
+      sha256:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.repository == 'anthonyiva98/nengo'
+    # Keep the entire label intact in the Actions sidebar.
+    name: >-
+      ${{ inputs.mode == 'source' && 'Source' || 'Wheel' }} -
+      ${{ matrix.os == 'windows' && 'Windows' || 'Linux' }}
+      Py${{ matrix.python }} ${{ matrix.profile }}
+      ${{ matrix.policy }} (NumPy ${{ matrix.pins.numpy || 'latest' }})
+    runs-on: >-
+      ${{ fromJSON('{"linux":"ubuntu-24.04","windows":"windows-latest"}')[matrix.os] }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.targets) }}
+    steps:
+      - name: Check out the triggering commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Bootstrap Python runs the CI scripts before they can read matrix.toml.
+      - name: Set up Python for CI scripts
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Set up target Python ${{ matrix.python }}
+        id: target
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          # Keep the modern launcher on PATH when the target uses older Python.
+          update-environment: false
+      - name: Download distributions from this run
+        if: inputs.mode == 'wheel'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distributions
+          path: dist
+      - name: Validate installation
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          CI_SELECTION: ${{ inputs.selection }}
+          TARGET: ${{ steps.target.outputs.python-path }}
+          JOB_ID: ${{ matrix.job }}
+          PROFILE: ${{ matrix.profile }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          args=(--selection "$CI_SELECTION" --job "$JOB_ID" --target-python "$TARGET")
+          args+=(--reports reports --install "$MODE")
+          if [[ "$MODE" == wheel ]]; then
+            args+=(--wheel dist/*.whl --sha256 "${SHA256:?Missing wheel digest}")
+          fi
+          if [[ "$PROFILE" != runtime ]]; then
+            args+=(-- -q --tb=short)
+          fi
+          python ci/run.py "${args[@]}"
+      - name: Upload available reports even after a failed check
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ inputs.mode }}-${{ matrix.job }}-${{ github.run_attempt }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 7

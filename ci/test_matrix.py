@@ -87,10 +87,27 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(
             len(jobs["dependencies"] & jobs["health"]), len(self.data["boundary"])
         )
-        for strategy in ("minimum", "latest"):
+        for strategy in ("numpy-floor", "latest"):
             for row in matrix.plan(self.data, "quick", strategy):
                 if row["os"] != "macos":
                     self.assertIn(row["job"], jobs["dependencies"])
+
+    def test_discovery_keeps_latest_unconstrained(self):
+        rows = matrix.plan(self.data, "dependencies")
+        extras = [r for r in rows if r["policy"] == "latest-extras"]
+        self.assertEqual(sorted(r["profile"] for r in extras), ["basic", "full"])
+        for row in rows:
+            pins = row["pins"]
+            if row["policy"] == "latest":
+                self.assertNotIn("pytest", pins)
+                self.assertNotIn("numpy", pins)
+            elif row["policy"] in ("numpy-floor", "latest-extras"):
+                ref = self.data["python"][row["python"]]
+                self.assertEqual(pins["pytest"], ref["pytest"])
+                if row["policy"] == "numpy-floor":
+                    self.assertEqual(pins["numpy"], ref["min_numpy"])
+                else:
+                    self.assertEqual(pins, {"pytest": ref["pytest"]})
 
     def test_quick_coverage(self):
         rows = matrix.plan(self.data, "quick")
@@ -222,7 +239,9 @@ class MatrixTests(unittest.TestCase):
     def test_strategies(self):
         target = (self.data, "3.13", "linux", "runtime")
         self.assertEqual(matrix.target(*target, "latest")["pins"], {})
-        self.assertEqual(matrix.target(*target, "minimum")["pins"], {"numpy": "2.1.0"})
+        self.assertEqual(
+            matrix.target(*target, "numpy-floor")["pins"], {"numpy": "2.1.0"}
+        )
         latest = matrix.plan(self.data, "extended", "latest")
         self.assertTrue(any(r["pins"].get("numpy") == "2.5.5" for r in latest))
 
