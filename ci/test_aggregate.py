@@ -213,19 +213,52 @@ class AggregateTests(unittest.TestCase):
             self.write(mode, status="failed")
         report = aggregate.collect(self.root)
         for job in report["targets"]["target-1"].values():
+            job.pop("case_problems", None)
             job["failures"] = [f"case{i}" for i in range(7)]
         md = aggregate.render(report, compact=True)
         self.assertIn("Showing 5 of 7", md)
         self.assertIn("| `case0` | 2 |", md)
-        self.assertIn("`case6`", md)
+        self.assertNotIn("`case6`", md)
+        self.assertIn("`case6`", aggregate.render(report))
         self.assertEqual(md.count("<details>"), md.count("</details>"))
+
+    def test_workflow_summaries(self):
+        self.write("source", status="failed")
+        self.write("wheel")
+        report = aggregate.collect(self.root)
+        technical = aggregate.render(report)
+        for selection, name in aggregate.WORKFLOW_NAMES.items():
+            data = dict(report, selection=selection)
+            md = aggregate.render(data, compact=True)
+            self.assertIn(name, md)
+            self.assertEqual("No PR base comparison" in md, selection == "pr")
+            self.assertEqual(
+                "Dependency policies" in md, selection in ("dependencies", "release")
+            )
+            self.assertEqual(
+                "Paired environments" in md, selection in ("health", "release")
+            )
+            self.assertEqual("published release" in md, selection == "release")
+            self.assertEqual(technical, aggregate.render(data))
+            self.assertEqual(md.count("<details>"), md.count("</details>"))
+
+    def test_dependency_stages(self):
+        jobs = [
+            dict(status="failed", policy="latest", stage="pytest plugin loading"),
+            dict(status="failed", policy="latest", stage="pytest"),
+            dict(status="missing"),
+            dict(status="passed", policy="latest"),
+        ]
+        lines = aggregate.policy_summary(jobs)
+        self.assertIn("| latest | 1 | 1 | 1 | 0 |", lines)
+        self.assertIn("| Unknown | 0 | 0 | 0 | 1 |", lines)
 
     def test_pass_summary(self):
         self.write("source")
         report = aggregate.collect(self.root)
         md = aggregate.render(report, compact=True)
         self.assertIn("Commit `abcdef`", md)
-        self.assertIn("Runtime results and stage times", md)
+        self.assertIn("Runtime results and execution times", md)
         self.assertIn("<summary>Reproduce checks", md)
         self.assertNotIn("Most frequent", md)
         self.assertIn("| PASS | - |", md)
@@ -454,6 +487,7 @@ class AggregateTests(unittest.TestCase):
         with patch.dict(
             os.environ,
             CI_NEEDS=json.dumps(needs),
+            CI_SELECTION="pr",
             GITHUB_SHA="abcdef",
             GITHUB_STEP_SUMMARY=str(page),
         ), patch.object(
@@ -475,13 +509,14 @@ class AggregateTests(unittest.TestCase):
         download = (out / "technical.md").read_text(encoding="utf-8")
         self.assertIn("### Other targets", download)
         self.assertIn("Runtime results and stage times", download)
-        self.assertIn("<summary>Other targets - environment", text)
+        self.assertNotIn("<summary>Other targets - environment", text)
+        self.assertIn("PR Validation - FAILED", text)
         self.assertIn("<summary>Reproduce affected checks", text)
         self.assertIn("Runtime results and execution times", text)
         self.assertNotIn("<details open", text)
         self.assertIn("suite.broken", text)
-        self.assertIn("pytest - failed", text)
-        self.assertNotIn("Runtime simulations", text)
+        self.assertIn("pytest | 1 affected", text)
+        self.assertIn("Runtime simulations", text)
         self.assertNotIn("Selected stage times", text)
         self.assertNotIn("Report error", text)
         self.assertEqual(aggregate.exit_code(aggregate.collect(self.root), False), 1)

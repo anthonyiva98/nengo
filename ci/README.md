@@ -347,14 +347,17 @@ test outputs are temporary. Use a different absolute report path for each run.
 
 ## Reading the combined report
 
-Start on the GitHub run Summary page. Each cell combines all profiles and
-dependency policies for one Python version, OS and installation mode.
-PASS requires every planned installation to pass. Any failure gives FAIL.
-Otherwise missing or blocked results give INCOMPLETE. A dash means no
-installation was planned. Each exact JUnit failure or error ID counts
-once per affected installation in the five most frequent results. Expand a
-Python section for individual environments, dependency versions and test IDs.
-The downloadable Markdown expands the Python sections and includes stage times.
+The GitHub summary uses the workflow selection. PR highlights failure
+locations without attributing them to the change. Health compares paired
+source and wheel results. Dependencies separates pytest failures from other
+failures per policy. Release includes both views. No historical comparison
+is performed. Local runs without workflow metadata use a generic summary.
+
+The compatibility table combines profiles for each Python version, OS and
+mode. PASS requires every planned installation to pass. Any failure gives
+FAIL. Otherwise missing or blocked results give INCOMPLETE. A dash means no
+installation was planned. See technical.md for individual environments,
+all failure groups and stage times.
 Expand the reproduction section for commands. Use the original job logs for
 setup failures. A complete hosted run normally leaves three downloads.
 

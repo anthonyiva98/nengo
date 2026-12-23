@@ -516,7 +516,7 @@ def installation_rows(rows, lines):
     return columns, failures
 
 
-def version_tables(report, *, compact=False):
+def version_tables(report):
     """Group matching environments, keeping dependency boundaries distinct."""
     groups = group_targets(report)
 
@@ -525,14 +525,7 @@ def version_tables(report, *, compact=False):
     for (version, profile, deps), rows in sorted(groups.items()):
         if version != previous:
             title = "Python %d.%d" % version if version else "Other targets"
-            if compact and previous is not None:
-                lines.extend(["</details>", ""])
-            heading = (
-                f"<details><summary>{title} - environment and test results</summary>"
-                if compact
-                else f"### {title}"
-            )
-            lines.extend([heading, ""])
+            lines.extend([f"### {title}", ""])
             previous = version
         lines.extend(
             [
@@ -561,8 +554,6 @@ def version_tables(report, *, compact=False):
                 )
                 lines.append(f"| `{cell(name)}` | {marks} |")
             lines.extend(["", "</details>", ""])
-    if compact and previous is not None:
-        lines.extend(["</details>", ""])
     return lines
 
 
@@ -583,7 +574,7 @@ def runtime_details(report):
     return lines + ["", "</details>", ""]
 
 
-def group_failures(report, *, compact=True):
+def group_failures(report):
     groups, replay = {}, []
     for key, pair in sorted(report["targets"].items()):
         for mode in MODES:
@@ -592,11 +583,7 @@ def group_failures(report, *, compact=True):
             job = pair[mode]
             if job["status"] == "passed":
                 continue
-            if (
-                not compact
-                and job.get("case_problems")
-                and job.get("stage") == "pytest"
-            ):
+            if job.get("case_problems") and job.get("stage") == "pytest":
                 continue
             stage = job.get("stage") or "unknown stage"
             versions = [f"Python {job['python']}"] if job.get("python") else []
@@ -805,43 +792,217 @@ def compatibility_table(rows):
 
 
 def overview(report):
-    """Count installations separately from test results across environments."""
+    """Collapse all planned profiles into one status per platform and mode."""
     rows = {}
-    stages, cases = Counter(), Counter()
     for (version, _, _), targets in group_targets(report).items():
         for label, pair in targets:
             row = rows.setdefault(version, {})
             for mode, job in pair.items():
                 row.setdefault((label, mode), set()).add(job["status"])
-                if job["status"] != "passed":
-                    stages[job.get("stage") or job["status"]] += 1
-                cases.update(set(job.get("failures", [])))
-    lines = []
-    if stages:
-        lines += [
-            "**Affected installations by stage**  "
-            + " / ".join(
-                f"{cell(name)} ({count})" for name, count in stages.most_common()
-            ),
+    return compatibility_table(rows)
+
+
+WORKFLOW_NAMES = {
+    "pr": "PR Validation",
+    "health": "Repository Health",
+    "dependencies": "Dependency Compatibility",
+    "release": "Release Candidate",
+}
+
+
+def policy_summary(jobs):
+    counts = {}
+    for job in jobs:
+        group = counts.setdefault(job.get("policy") or "Unknown", Counter())
+        if job["status"] == "failed":
+            group["pytest" if job.get("stage") == "pytest" else "other"] += 1
+        elif job["status"] == "passed":
+            group["passed"] += 1
+        else:
+            group["incomplete"] += 1
+    lines = [
+        "### Dependency policies",
+        "",
+        "| Policy | Passed | Failed in pytest | Other failures | Incomplete |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for policy, group in sorted(counts.items()):
+        cells = [str(group[k]) for k in ("passed", "pytest", "other", "incomplete")]
+        lines.append(f"| {cell(policy)} | " + " | ".join(cells) + " |")
+    return lines + [""]
+
+
+def health_summary(report):
+    counts = Counter()
+    for pair in report["targets"].values():
+        statuses = tuple(pair.get(m, {}).get("status") for m in MODES)
+        if all(s in ("passed", "failed") for s in statuses):
+            counts[statuses] += 1
+        else:
+            counts["incomplete"] += 1
+    return [
+        "### Paired environments",
+        "",
+        "| Both passed | Both failed | Source failed only | Wheel failed only | Incomplete pairs |",
+        "|---:|---:|---:|---:|---:|",
+        f"| {counts['passed', 'passed']} | {counts['failed', 'failed']} | "
+        f"{counts['failed', 'passed']} | {counts['passed', 'failed']} | {counts['incomplete']} |",
+        "",
+    ]
+
+
+def component_summary(report, jobs):
+    lines = ["| Component | Result |", "|---|---|"]
+    for key, title in (
+        ("plan", "Planning"),
+        ("infrastructure", "CI checks"),
+        ("build", "Distribution build"),
+        ("static", "Static checks"),
+    ):
+        if key in report["upstream"]:
+            outcome = report["upstream"][key]
+            label = {"success": "PASS", "failure": "FAIL"}.get(outcome, outcome.upper())
+            lines.append(f"| {title} | {cell(label)} |")
+    if report["expected"]:
+        lines.append(
+            f"| Runtime simulations | {report['simulations']} / {report['expected']} passed |"
+        )
+    stages = Counter(
+        j.get("stage") or j["status"] for j in jobs if j["status"] != "passed"
+    )
+    for stage, count in stages.most_common():
+        noun = "installation" if count == 1 else "installations"
+        lines.append(f"| {cell(stage)} | {count} affected {noun} |")
+    totals = report["pytest"]
+    if totals.get("tests"):
+        lines.append(
+            f"| Pytest results | {totals.get('failures', 0)} failed, {totals.get('errors', 0)} errors, {totals.get('skipped', 0)} skipped |"
+        )
+    return lines + [""]
+
+
+def frequent_failures(report):
+    groups = failure_groups(report)
+    if not groups:
+        counts = Counter(
+            name
+            for pair in report["targets"].values()
+            for job in pair.values()
+            for name in sorted(set(job.get("failures", [])))
+        )
+        if not counts:
+            return []
+        lines = [
+            "### Most frequent failed tests",
             "",
-        ]
-    lines.extend(compatibility_table(rows))
-    if cases:
-        lines += [
-            "### Most frequent test failures and errors",
-            "",
-            "| Test ID | Affected installations |",
+            "| Test ID | Installations |",
             "|---|---:|",
         ]
-        for name, count in sorted(cases.items(), key=lambda item: (-item[1], item[0]))[
-            :5
-        ]:
-            lines.append(f"| `{cell(name)}` | {count} |")
-        lines += [
+        lines.extend(
+            f"| `{cell(name)}` | {count} |" for name, count in counts.most_common(5)
+        )
+        return lines + [
             "",
-            f"Showing {min(5, len(cases))} of {len(cases)} distinct JUnit IDs. See the Python sections for all results.",
+            f"Showing {min(5, len(counts))} of {len(counts)} distinct JUnit IDs.",
             "",
         ]
+    lines = [
+        "### Where tests failed",
+        "",
+        "| Location or test | Exception or outcome | Records | Installations |",
+        "|---|---|---:|---:|",
+    ]
+    for (location, kind, reason, matched), records in groups[:5]:
+        lines.append(
+            f"| `{cell(location)}` | {cell(reason if matched else kind)} | {sum(map(len, records.values()))} | {len(records)} |"
+        )
+    return lines + [
+        "",
+        f"Showing {min(5, len(groups))} of {len(groups)} groups. Shared locations can have different causes.",
+        "",
+    ]
+
+
+def startup_diagnostics(jobs):
+    """Show recurring startup exceptions separately from collected tests."""
+    issues = Counter()
+    for job in jobs:
+        if job.get("stage") == "pytest" or not job.get("diagnostic"):
+            continue
+        driver = next((p for p in job.get("pins", []) if p.startswith("pytest==")), "")
+        issues[driver, job["diagnostic"].splitlines()[0]] += 1
+    return [
+        f"- {count} x {cell(driver)} `{cell(message[:180])}`"
+        for (driver, message), count in issues.most_common(3)
+    ] + [""]
+
+
+def workflow_findings(report, selection, jobs):
+    lines = []
+    if selection in ("release", "dependencies") and jobs:
+        lines.extend(policy_summary(jobs))
+    if selection in ("health", "release") and jobs:
+        lines.extend(health_summary(report))
+    if selection == "health":
+        lines.extend(overview(report))
+    if selection in ("dependencies", "release"):
+        lines.extend(startup_diagnostics(jobs))
+    lines.extend(frequent_failures(report))
+    if selection in ("release", "dependencies"):
+        lines.extend(
+            [
+                "<details><summary>Compatibility overview by Python and OS</summary>",
+                "",
+                *overview(report),
+                "</details>",
+                "",
+            ]
+        )
+    elif selection != "health":
+        lines.extend(overview(report))
+    return lines
+
+
+def executive_summary(report):
+    selection = report.get("selection")
+    title = WORKFLOW_NAMES.get(selection, "Nengo CI")
+    jobs = [job for pair in report["targets"].values() for job in pair.values()]
+    lines = [
+        f"## {title} - {cell(report['status'].upper())}",
+        "",
+        f"Commit `{cell(report['revision'] or 'unknown')[:12]}` / "
+        f"**{report['passed']} / {report['expected']} installations passed**",
+        "",
+    ]
+    if selection == "pr":
+        lines.extend(
+            ["No PR base comparison. This run cannot identify regressions.", ""]
+        )
+    if selection == "release":
+        verdict = {
+            "passed": "All reported checks passed.",
+            "failed": "Resolve failed checks before release.",
+            "incomplete": "Validation incomplete.",
+        }
+        lines.extend(
+            [
+                verdict.get(report["status"], "Review validation results.")
+                + " No comparison with the published release.",
+                "",
+            ]
+        )
+    lines.extend(component_summary(report, jobs))
+    append_issues(report, lines)
+    lines.append("")
+    lines.extend(workflow_findings(report, selection, jobs))
+    lines.extend(
+        [
+            "Open `technical.md` in the CI report for traces, versions and replay commands. The evidence archive contains the original logs.",
+            "",
+        ]
+    )
+    lines.extend(render_static(report.get("static"), True, cell))
+    lines.extend(runtime_details(report))
     return lines
 
 
@@ -933,32 +1094,39 @@ def comparison_table(report):
     ]
 
 
-def render_checks(report, compact, lines):
-    groups, replay = group_failures(report, compact=compact)
-    static = render_static(report.get("static"), compact, cell)
-    if compact:
-        lines.extend(static)
-        append_issues(report, lines)
-        lines.extend(["", *overview(report)])
-    else:
-        lines.extend(technical_overview(report))
-        append_issues(report, lines)
-        lines.extend(case_diagnostics(report))
-        append_failure_details(lines, groups)
-        lines.extend(static)
-        lines.extend(["### Compatibility by environment", ""])
-    lines.extend(version_tables(report, compact=compact))
-    if not compact:
-        lines.extend(comparison_table(report))
+def render_checks(report, lines):
+    groups, replay = group_failures(report)
+    lines.extend(technical_overview(report))
+    append_issues(report, lines)
+    lines.extend(case_diagnostics(report))
+    append_failure_details(lines, groups)
+    lines.extend(render_static(report.get("static"), False, cell))
+    lines.extend(["### Compatibility by environment", ""])
+    lines.extend(version_tables(report))
+    lines.extend(comparison_table(report))
     if report["observations"]:
         lines.extend(["<details><summary>Source and wheel differences</summary>", ""])
         lines.extend(f"- {cell(note)}" for note in report["observations"])
         lines.extend(["", "</details>", ""])
-    if compact:
-        if report["status"] != "passed":
-            lines.extend(runtime_details(report))
-        append_failure_details(lines, groups)
     return replay
+
+
+def summary_commands(report):
+    commands = []
+    for key, pair in sorted(report["targets"].items()):
+        for mode, job in pair.items():
+            if report["status"] != "passed" and job["status"] == "passed":
+                continue
+            if job.get("reproduce"):
+                commands.extend(
+                    [
+                        f"**{cell(key)} / {cell(mode)}**",
+                        "",
+                        "    " + " ".join(job["reproduce"].splitlines()),
+                        "",
+                    ]
+                )
+    return commands
 
 
 def render(report, *, compact=False):
@@ -974,12 +1142,11 @@ def render(report, *, compact=False):
         f"{totals.get('skipped', 0)} skipped | {totals.get('tests', 0)} pytest results",
         "",
     ]
-    if compact and "static" in report["upstream"]:
-        status = report["upstream"]["static"]
-        hint = "" if status == "success" else " - see the Static checks job"
-        lines.extend([f"**Static checks** {cell(status)}{hint}", ""])
-    replay = render_checks(report, compact, lines)
-    if not compact or report["status"] == "passed":
+    if compact:
+        lines = executive_summary(report)
+        replay = summary_commands(report)
+    else:
+        replay = render_checks(report, lines)
         lines.extend(
             [
                 "",
@@ -1142,6 +1309,8 @@ def main():
         if os.environ.get("DOWNLOAD_RESULT", "success") != "success":
             options["upstream"]["download"] = os.environ["DOWNLOAD_RESULT"]
     report = collect(args.reports, **options)
+    if args.github:
+        report["selection"] = os.environ.get("CI_SELECTION")
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "combined.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"

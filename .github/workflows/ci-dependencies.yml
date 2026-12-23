@@ -43,4 +43,5 @@ jobs:
     if: ${{ !cancelled() && needs.setup.result != 'skipped' }}
     uses: ./.github/workflows/ci-report.yml
     with:
+      selection: *selection
       results: ${{ toJSON(needs) }}

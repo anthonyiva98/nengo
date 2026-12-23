@@ -2,6 +2,9 @@ name: Internal - Report
 on:
   workflow_call:
     inputs:
+      selection:
+        type: string
+        required: true
       results:
         description: Job results and setup outputs from the calling workflow
         required: true
@@ -36,6 +39,7 @@ jobs:
       - name: Compare reports with the plan and publish the run summary
         if: ${{ !cancelled() }}
         env:
+          CI_SELECTION: ${{ inputs.selection }}
           CI_NEEDS: ${{ inputs.results }}
           DOWNLOAD_RESULT: ${{ steps.download.outcome }}
         run: python ci/aggregate.py --reports collected --output combined --github
