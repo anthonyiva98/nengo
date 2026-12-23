@@ -33,6 +33,7 @@ jobs:
         uses: nengo/nengo-bones/actions/generate-and-check@main
 
       - name: Run static checks
+        id: lint
         if: steps.generated.outputs.scripts-dir != ''
         uses: nengo/nengo-bones/actions/run-script@main
         with:
@@ -45,3 +46,22 @@ jobs:
         run: |
           echo "::error::NengoBones generation or file checks failed. See the generation step."
           exit 1
+
+      # Only record step outcomes. Never export the runner environment or secrets.
+      - name: Record static outcomes
+        if: ${{ !cancelled() }}
+        env:
+          GENERATION: ${{ steps.generated.outcome }}
+          LINT: ${{ steps.lint.outcome }}
+        run: |
+          mkdir -p reports/static
+          printf '{"revision":"%s","generation_and_check":"%s","static_script":"%s"}\n' \
+            "$GITHUB_SHA" "$GENERATION" "$LINT" > reports/static/status.json
+      - name: Upload static evidence for consolidation
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-static-${{ github.run_attempt }}
+          path: reports/
+          if-no-files-found: error
+          retention-days: 7

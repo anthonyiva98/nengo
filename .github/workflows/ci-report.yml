@@ -27,11 +27,11 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Collect source and wheel reports for this attempt
+      - name: Collect evidence for this attempt
         id: download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: reports-*-${{ github.run_attempt }}
+          pattern: &evidence reports-*-${{ github.run_attempt }}
           path: collected
       - name: Compare reports with the plan and publish the run summary
         if: ${{ !cancelled() }}
@@ -39,11 +39,26 @@ jobs:
           CI_NEEDS: ${{ inputs.results }}
           DOWNLOAD_RESULT: ${{ steps.download.outcome }}
         run: python ci/aggregate.py --reports collected --output combined --github
+      - name: Check evidence paths before merging
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        run: python ci/check_evidence.py collected combined
       - name: Preserve Markdown and JSON even when validation failed
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: combined-report-${{ github.run_attempt }}
+          name: ci-report-${{ github.run_attempt }}
           path: combined/
           if-no-files-found: error
+          retention-days: 7
+
+      # A failed installation is expected to produce evidence. A failed report,
+      # preflight or upload must leave the original artifacts available.
+      - name: Consolidate this attempt and remove temporary uploads
+        if: success()
+        uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-evidence-${{ github.run_attempt }}
+          pattern: *evidence
+          separate-directories: false
+          delete-merged: true
           retention-days: 7

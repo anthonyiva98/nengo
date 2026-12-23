@@ -923,10 +923,10 @@ def main():
     (args.output / "combined.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
     )
-    md = render(report)
-    (args.output / "combined.md").write_text(md, encoding="utf-8")
+    (args.output / "technical.md").write_text(render(report), encoding="utf-8")
+    md = render(report, compact=True)
+    (args.output / "summary.md").write_text(md, encoding="utf-8")
     if args.github:
-        md = render(report, compact=True)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
             stream.write(
                 md

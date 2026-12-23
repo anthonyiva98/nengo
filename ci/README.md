@@ -206,7 +206,7 @@ Infrastructure checks, matrix selection and the distribution build run
 independently. Both test groups wait for Setup to finish. Source requires a successful plan.
 Local and hosted builds use `ci/check_dist.py` to check that the source archive
 and wheel both exclude the repository's `ci/` directory. Wheel jobs also
-verify the downloaded wheel against the build's SHA-256. Download the source and wheel reports
+verify the downloaded wheel against the build's SHA-256. Download the consolidated evidence
 from the run page within seven days. If setup failed before a report was
 created, inspect the failed step log. No publishing or deployment is involved.
 Before upstreaming, review the repository guards in all workflows together.
@@ -261,7 +261,8 @@ flowchart TD
     sr --> summary
     wr --> summary
     summary --> page[GitHub run summary]
-    summary --> files[Combined Markdown and JSON]
+    summary --> files[CI report archive]
+    summary --> evidence[CI evidence archive]
 ```
 
 Read the workflow by dependency, even when a declaration appears above its
@@ -355,10 +356,23 @@ once per affected installation in the five most frequent results. Expand a
 Python section for individual environments, dependency versions and test IDs.
 The downloadable Markdown expands the Python sections and includes stage times.
 Expand the reproduction section for commands. Use the original job logs for
-setup failures and the individual report artifacts for detailed evidence.
-The `combined-report-<attempt>` artifact contains `combined.md` and
-`combined.json` for seven days. The JSON includes per-installation timings,
-pytest counts, recorded test IDs, pinned packages and replay commands.
+setup failures. A complete hosted run normally leaves three downloads.
+
+- `distributions` holds the wheel and source distribution.
+- `ci-report-<attempt>` holds `summary.md` (the compact view), `technical.md`
+  (expanded environments and timings), `combined.json` (machine-readable results)
+  and `evidence.json` (raw file paths, sizes and SHA-256 values before merging).
+- `ci-evidence-<attempt>` groups raw files by OS, Python version, dependency
+  configuration and installation mode. Look under the timestamped folder for
+  the installation log, pytest XML and observations when available. When static
+  checks run, `static/status.json` records the generation and script outcomes.
+  Individual lint messages remain in the Static checks job log.
+
+Each installation first uploads a temporary artifact. Report checks that
+the paths will not collide, uploads the report, then merges the current
+attempt's evidence. The merge action deletes its inputs after uploading the
+archive. If reporting or preflight fails, look for the original `reports-*`
+uploads. A cleanup failure may leave both formats. Retention is seven days.
 
 Failed runs show the affected targets, failed stage, available exception
 or test names and replay commands. Timing data remains in combined.json.
@@ -384,11 +398,11 @@ folder name printed by the runner.
 
     py -3.13 ci\aggregate.py --reports .ci-reports\RUN --output .ci-reports\RUN\combined
 
-For downloaded reports, extract both report ZIPs into separate subfolders
-under one empty directory and point --reports at that directory. Use only
+For hosted results, extract the evidence ZIP into an empty directory and
+point --reports at that directory. Use only
 one run at a time. Without GitHub metadata, expected modes come from the
 supplied summaries. A completely absent artifact cannot be inferred locally.
-Both files are written before returning a nonzero status for incomplete or
+The two Markdown files and combined JSON are written before returning a nonzero status for incomplete or
 failed results. The aggregator never executes commands from reports.
 
 ## Timing and reports

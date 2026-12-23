@@ -63,10 +63,12 @@ jobs:
           TARGET: ${{ steps.target.outputs.python-path }}
           JOB_ID: ${{ matrix.job }}
           PROFILE: ${{ matrix.profile }}
+          # Paths are relative to the final evidence archive.
+          EVIDENCE: ${{ matrix.os }}/python-${{ matrix.python }}/${{ matrix.profile }}-np${{ matrix.pins.numpy || 'latest' }}-${{ matrix.policy }}
           SHA256: ${{ inputs.sha256 }}
         run: |
           args=(--selection "$CI_SELECTION" --job "$JOB_ID" --target-python "$TARGET")
-          args+=(--reports reports --install "$MODE")
+          args+=(--reports "reports/$EVIDENCE/$MODE" --install "$MODE")
           if [[ "$MODE" == wheel ]]; then
             args+=(--wheel dist/*.whl --sha256 "${SHA256:?Missing wheel digest}")
           fi

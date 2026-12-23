@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import aggregate
+import check_evidence
 
 
 class AggregateTests(unittest.TestCase):
@@ -249,6 +250,28 @@ class AggregateTests(unittest.TestCase):
             "Windows", "\n".join(aggregate.overview(dict(targets=targets)))
         )
 
+    def test_evidence_paths(self):
+        for name in ("source", "wheel", "static"):
+            path = self.root / ("reports-" + name) / name / "status.json"
+            path.parent.mkdir(parents=True)
+            path.write_text("{}")
+        files = check_evidence.inventory(self.root)
+        self.assertEqual(
+            set(files),
+            {"source/status.json", "wheel/status.json", "static/status.json"},
+        )
+        self.assertEqual(files["static/status.json"]["bytes"], 2)
+        self.assertEqual(len(files["static/status.json"]["sha256"]), 64)
+
+    def test_evidence_collisions(self):
+        with self.assertRaisesRegex(ValueError, "No evidence"):
+            check_evidence.inventory(self.root)
+        for name in ("a", "b"):
+            (self.root / name).mkdir()
+            (self.root / name / "run.log").write_text(name)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            check_evidence.inventory(self.root)
+
     def test_pair(self):
         self.write("source")
         self.write("wheel")
@@ -337,7 +360,8 @@ class AggregateTests(unittest.TestCase):
             with patch("builtins.print"):
                 self.assertEqual(aggregate.main(), 0)
         text = page.read_text(encoding="utf-8")
-        download = (out / "combined.md").read_text(encoding="utf-8")
+        self.assertEqual(text, (out / "summary.md").read_text(encoding="utf-8"))
+        download = (out / "technical.md").read_text(encoding="utf-8")
         self.assertIn("### Other targets", download)
         self.assertIn("Runtime results and stage times", download)
         self.assertIn("<summary>Other targets - environment", text)
