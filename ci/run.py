@@ -18,6 +18,7 @@ import tomllib
 from pathlib import Path
 
 import matrix
+from check_dist import check_dist
 from reporting import Report
 
 CI = Path(__file__).resolve().parent
@@ -61,10 +62,7 @@ def build(report, work, tree):
     report.command(work, python, "-I", "-m", "pip", "install", "build")
     dist = work / "dist"
     report.command(tree, python, "-I", "-m", "build", "--outdir", dist)
-    (wheel,) = dist.glob("*.whl")
-    (sdist,) = dist.glob("*.tar.gz")
-    print("Built", wheel.name, sdist.name, flush=True)
-    return wheel
+    return check_dist(dist)
 
 
 def interpreter(python, target):

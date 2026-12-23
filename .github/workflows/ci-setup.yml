@@ -90,11 +90,12 @@ jobs:
         run: python -m pip install build
       - name: Build the sdist and then the wheel from that sdist
         run: python -m build
+      - name: Verify that neither distribution includes ci/
+        run: python ci/check_dist.py dist
       - name: Compute SHA-256 of the wheel before upload
         id: hash
         run: |
           wheels=(dist/*.whl)
-          test "${#wheels[@]}" -eq 1
           digest=$(sha256sum "${wheels[0]}" | cut -d' ' -f1)
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
       - name: Upload both distributions

@@ -6,14 +6,37 @@ import json
 import runpy
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import matrix
 import run as runner
+
+
+class DistributionTests(unittest.TestCase):
+    def test_ci_exclusion(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        wheel = root / "project.whl"
+        for source_ci, wheel_ci in [(False, False), (True, False), (False, True)]:
+            with self.subTest(source_ci=source_ci, wheel_ci=wheel_ci):
+                with tarfile.open(root / "project.tar.gz", "w:gz") as archive:
+                    archive.addfile(tarfile.TarInfo("project/nengo/__init__.py"))
+                    if source_ci:
+                        archive.addfile(tarfile.TarInfo("project/ci/run.py"))
+                with zipfile.ZipFile(wheel, "w") as archive:
+                    archive.writestr("nengo/__init__.py", "")
+                    if wheel_ci:
+                        archive.writestr("ci/nested/test.py", "")
+                if source_ci or wheel_ci:
+                    with self.assertRaisesRegex(ValueError, "contains CI files"):
+                        runner.check_dist(root)
+                else:
+                    self.assertEqual(runner.check_dist(root), wheel)
 
 
 class MatrixTests(unittest.TestCase):

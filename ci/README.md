@@ -7,9 +7,8 @@ also needs pip, venv, package access and each target interpreter installed.
 
 ## How a run works
 
-Start with `ci/run.py` (formerly `ci/local.py`). The launcher handles both
-developer commands and hosted jobs. Replace the script name in old reports
-when replaying them on this revision.
+Start with `ci/run.py`. The launcher handles both
+developer commands and hosted jobs.
 
 1. `main()` reads the arguments. It asks `matrix.py` to resolve the requested
    jobs from `matrix.toml` and filters them to the host OS. A dry run stops here.
@@ -57,8 +56,8 @@ unittest in the infrastructure job. These checks need no Nengo installation.
 5. Before opening a PR, stage new files explicitly, review `git diff --cached`
    and run `git diff --cached --check`. Exclude virtual environments, local
    nengorc files, logs and build leftovers. Report the modes, actual versions,
-   warnings, skips and failures. Documentation drift belongs in a separate
-   static check when hosted CI is connected.
+   warnings, skips and failures. Setup checks the generated matrix tables.
+   Static checks verify the NengoBones-generated files.
 
 ## Compatibility targets
 
@@ -205,11 +204,15 @@ The original workflow is archived in .github/legacy on this fork. No validation 
 
 Infrastructure checks, matrix selection and the distribution build run
 independently. Both test groups wait for Setup to finish. Source requires a successful plan.
-Wheel also needs the built
-distribution and verifies its SHA-256. Download the source and wheel reports
+Local and hosted builds use `ci/check_dist.py` to check that the source archive
+and wheel both exclude the repository's `ci/` directory. Wheel jobs also
+verify the downloaded wheel against the build's SHA-256. Download the source and wheel reports
 from the run page within seven days. If setup failed before a report was
 created, inspect the failed step log. No publishing or deployment is involved.
-The fork guard and trigger are temporary. Review both before upstream use.
+Before upstreaming, review the repository guards in all workflows together.
+The archived CI used `release-candidate-*` branches for full testing. Confirm
+the release trigger with maintainers before replacing that workflow, and
+retain its docs, coverage and deployment responsibilities until migrated.
 
 ### Static checks
 
