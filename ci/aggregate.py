@@ -810,6 +810,60 @@ WORKFLOW_NAMES = {
 }
 
 
+POLICIES = {
+    "reference": "Use the selected reference versions for this target.",
+    "numpy-floor": "Test the targeted NumPy minimum with reference pytest.",
+    "latest-extras": "Keep reference pytest while pip resolves NumPy and extras.",
+    "latest": "Let pip resolve compatible NumPy and test dependencies.",
+}
+
+PURPOSES = {
+    "pr": "Check the proposed changes across selected compatibility targets.",
+    "health": "Check repository health across Python versions and installation methods.",
+    "dependencies": "Check how Nengo behaves under different dependency constraints.",
+    "release": "Check release readiness across supported targets and dependency policies.",
+}
+
+
+def planned_scope(report):
+    """Read the same target IDs used by the matrix and compatibility overview."""
+    platforms, profiles, modes = {}, Counter(), Counter()
+    for key, pair in report["targets"].items():
+        match = re.match(r"([^-]+)-py(\d+)\.(\d+)-([^-]+)", key)
+        if not match:
+            return [], None
+        system, major, minor, profile = match.groups()
+        platforms.setdefault(system, set()).add((int(major), int(minor)))
+        profiles[profile] += len(pair)
+        modes.update(pair.keys())
+    if not platforms:
+        return [], None
+    lines = ["### What was planned", ""]
+    for system, versions in sorted(platforms.items()):
+        names = ", ".join("%d.%d" % v for v in sorted(versions))
+        lines.append(f"- {cell(OS_NAMES.get(system, system))} / Python {names}")
+    installs = []
+    for mode, label in (("source", "editable source"), ("wheel", "wheel")):
+        if modes[mode]:
+            installs.append(f"{modes[mode]} {label}")
+    lines.append(f"- {len(report['targets'])} configurations / " + ", ".join(installs))
+    labels = {
+        "runtime": "NumPy only",
+        "basic": "Basic tests with limited optional dependencies",
+        "full": "Full test dependencies",
+    }
+    for profile, count in sorted(profiles.items()):
+        noun = "installation" if count == 1 else "installations"
+        lines.append(f"- {cell(labels.get(profile, profile))} / {count} {noun}")
+    lines += [
+        "",
+        "Each installation starts with a NumPy-only simulation. Basic and Full "
+        "then install test dependencies and run pytest.",
+        "",
+    ]
+    return lines, profiles["basic"] + profiles["full"]
+
+
 def policy_summary(jobs):
     counts = {}
     for job in jobs:
@@ -829,6 +883,10 @@ def policy_summary(jobs):
     for policy, group in sorted(counts.items()):
         cells = [str(group[k]) for k in ("passed", "pytest", "other", "incomplete")]
         lines.append(f"| {cell(policy)} | " + " | ".join(cells) + " |")
+    lines.append("")
+    for policy, description in POLICIES.items():
+        if policy in counts:
+            lines.append(f"- `{policy}` / {description}")
     return lines + [""]
 
 
@@ -856,11 +914,12 @@ def stage_label(stage):
 
 
 def component_summary(report, jobs):
-    lines = ["| Component | Result |", "|---|---|"]
+    scope, planned = planned_scope(report)
+    lines = scope + ["### Validation results", "", "| Component | Result |", "|---|---|"]
     for key, title in (
         ("plan", "Planning"),
         ("infrastructure", "CI checks"),
-        ("build", "Distribution build"),
+        ("build", "Build source distribution and wheel"),
         ("static", "Static checks"),
     ):
         if key in report["upstream"]:
@@ -871,18 +930,45 @@ def component_summary(report, jobs):
         lines.append(
             f"| NumPy-only smoke test | {report['simulations']} / {report['expected']} passed |"
         )
-    stages = Counter(
-        j.get("stage") or j["status"] for j in jobs if j["status"] != "passed"
-    )
-    for stage, count in stages.most_common():
-        noun = "installation" if count == 1 else "installations"
-        lines.append(f"| {cell(stage_label(stage))} | {count} affected {noun} |")
+    results = [j["pytest"] for j in jobs if j.get("pytest")]
+    if planned or results:
+        count = str(len(results)) if planned is None else f"{len(results)} / {planned}"
+        lines.append(f"| pytest reports received | {count} |")
+    if results:
+        failed = sum(bool(r.get("failures") or r.get("errors")) for r in results)
+        lines.append(f"| Suites with failures or errors | {failed} / {len(results)} |")
     totals = report["pytest"]
     if totals.get("tests"):
         lines.append(
-            f"| Pytest results | {totals.get('failures', 0)} failed, {totals.get('errors', 0)} errors, {totals.get('skipped', 0)} skipped |"
+            f"| Test results across installations | {totals['tests']:,} total, "
+            f"{totals.get('failures', 0)} failed, {totals.get('errors', 0)} errors, "
+            f"{totals.get('skipped', 0):,} skipped |"
         )
+    stages = Counter(
+        j.get("stage") or j["status"]
+        for j in jobs
+        if j["status"] != "passed" and j.get("stage") != "pytest"
+    )
+    for stage, count in stages.most_common():
+        noun = "installation" if count == 1 else "installations"
+        lines.append(f"| {cell(stage)} | {count} affected {noun} |")
     return lines + [""]
+
+
+def affected_environments(records):
+    """List the platforms actually observed for this group."""
+    platforms = {}
+    for key, mode in records:
+        match = re.match(r"([^-]+)-py(\d+)\.(\d+)-", key)
+        if match:
+            system, major, minor = match.groups()
+            platform = OS_NAMES.get(system, system)
+            platforms.setdefault((platform, mode), set()).add((int(major), int(minor)))
+    lines = []
+    for (platform, mode), versions in sorted(platforms.items()):
+        names = ", ".join("%d.%d" % v for v in sorted(versions))
+        lines.append(f"- {cell(platform)} {cell(mode)} / Python {names}")
+    return ["**Affected environments**", "", *lines, ""] if lines else []
 
 
 def failure_examples(report, groups):
@@ -896,7 +982,9 @@ def failure_examples(report, groups):
             [
                 f"<details><summary>Debug example - {cell(location)}</summary>",
                 "",
-                f"{target_title(key)} / {cell(mode)} / NumPy {cell(job.get('numpy') or '-')}",
+                *affected_environments(records),
+                f"**Example** {target_title(key)} / {cell(mode)} / "
+                f"NumPy {cell(job.get('numpy') or '-')}",
                 "",
                 f"**Test** `{cell(item['test'])}`",
                 "",
@@ -911,6 +999,10 @@ def failure_examples(report, groups):
                 lines.append("")
         lines.extend(["</details>", ""])
     return lines
+
+
+# Bound expanded Markdown even when a dependency breaks collection widely.
+SUMMARY_GROUPS = 50
 
 
 def frequent_failures(report):
@@ -931,11 +1023,11 @@ def frequent_failures(report):
             "|---|---:|",
         ]
         lines.extend(
-            f"| `{cell(name)}` | {count} |" for name, count in counts.most_common(5)
+            f"| `{cell(name)}` | {count} |" for name, count in counts.most_common(SUMMARY_GROUPS)
         )
         return lines + [
             "",
-            f"Showing {min(5, len(counts))} of {len(counts)} distinct JUnit IDs.",
+            f"Showing {min(SUMMARY_GROUPS, len(counts))} of {len(counts)} distinct JUnit IDs.",
             "",
         ]
     lines = [
@@ -944,15 +1036,17 @@ def frequent_failures(report):
         "| Location or test | Exception or outcome | Records | Installations |",
         "|---|---|---:|---:|",
     ]
-    for (location, kind, reason, matched), records in groups[:5]:
+    for (location, kind, reason, matched), records in groups[:SUMMARY_GROUPS]:
         lines.append(
             f"| `{cell(location)}` | {cell(reason if matched else kind)} | {sum(map(len, records.values()))} | {len(records)} |"
         )
     return lines + [
         "",
-        f"Showing {min(5, len(groups))} of {len(groups)} groups. Shared locations can have different causes.",
+        f"Showing {min(SUMMARY_GROUPS, len(groups))} of {len(groups)} groups. "
+        "Expand an example below for the test, environment and traceback. "
+        "See `technical.md` for all occurrences.",
         "",
-        *failure_examples(report, groups[:5]),
+        *failure_examples(report, groups[:SUMMARY_GROUPS]),
     ]
 
 
@@ -962,11 +1056,11 @@ def startup_diagnostics(jobs):
     for job in jobs:
         if job.get("stage") == "pytest" or not job.get("diagnostic"):
             continue
-        driver = next((p for p in job.get("pins", []) if p.startswith("pytest==")), "")
-        issues[driver, job["diagnostic"].splitlines()[0]] += 1
+        stage = job.get("stage") or "Unknown stage"
+        issues[stage, job["diagnostic"].splitlines()[0]] += 1
     return [
-        f"- {count} x {cell(driver)} `{cell(message[:180])}`"
-        for (driver, message), count in issues.most_common(3)
+        f"- {count} x {cell(stage)} `{cell(message[:180])}`"
+        for (stage, message), count in issues.most_common(3)
     ] + [""]
 
 
@@ -1004,9 +1098,13 @@ def executive_summary(report):
         f"## {title} - {cell(report['status'].upper())}",
         "",
         f"Commit `{cell(report['revision'] or 'unknown')[:12]}` / "
-        f"**{report['passed']} / {report['expected']} installations passed**",
+        f"**{report['passed']} / {report['expected']} installations passed all planned checks**",
         "",
     ]
+    if report.get("ref"):
+        lines[2] += f" / Ref `{cell(report['ref'])}`"
+    if selection in PURPOSES:
+        lines.extend([PURPOSES[selection], ""])
     if selection == "pr":
         lines.extend(
             ["No PR base comparison. This run cannot identify regressions.", ""]
@@ -1172,7 +1270,7 @@ def render(report, *, compact=False):
         "",
         f"**{report['passed']} / {report['expected']} installations passed** | "
         f"{totals.get('failures', 0)} pytest failures | {totals.get('errors', 0)} errors | "
-        f"{totals.get('skipped', 0)} skipped | {totals.get('tests', 0)} pytest results",
+        f"{totals.get('skipped', 0):,} skipped | {totals.get('tests', 0)} pytest results",
         "",
     ]
     if compact:
@@ -1344,6 +1442,7 @@ def main():
     report = collect(args.reports, **options)
     if args.github:
         report["selection"] = os.environ.get("CI_SELECTION")
+        report["ref"] = os.environ.get("GITHUB_REF_NAME")
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "combined.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"

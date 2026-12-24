@@ -215,7 +215,8 @@ class AggregateTests(unittest.TestCase):
         for job in report["targets"]["target-1"].values():
             job.pop("case_problems", None)
             job["failures"] = [f"case{i}" for i in range(7)]
-        md = aggregate.render(report, compact=True)
+        with patch.object(aggregate, "SUMMARY_GROUPS", 5):
+            md = aggregate.render(report, compact=True)
         self.assertIn("Showing 5 of 7", md)
         self.assertIn("| `case0` | 2 |", md)
         self.assertNotIn("`case6`", md)
@@ -241,6 +242,43 @@ class AggregateTests(unittest.TestCase):
             self.assertEqual("published release" in md, selection == "release")
             self.assertEqual(technical, aggregate.render(data))
             self.assertEqual(md.count("<details>"), md.count("</details>"))
+
+    def test_planned_profiles_and_missing_results(self):
+        jobs = {
+            "linux-py3.8-runtime-a": {"source": dict(status="passed")},
+            "windows-py3.13-full-b": {"wheel": dict(status="missing")},
+        }
+        scope, count = aggregate.planned_scope(dict(targets=jobs))
+        self.assertEqual(count, 1)
+        self.assertIn("- Windows / Python 3.13", scope)
+        self.assertIn("- NumPy only / 1 installation", scope)
+        report = dict(expected=2, upstream={}, simulations=1, pytest={}, targets=jobs)
+        entries = [job for pair in jobs.values() for job in pair.values()]
+        lines = aggregate.component_summary(report, entries)
+        self.assertIn("| pytest reports received | 0 / 1 |", lines)
+
+    def test_sixth_group_has_debug_example(self):
+        self.write("source", status="failed")
+        report = aggregate.collect(self.root)
+        job = report["targets"].pop("target-1")["source"]
+        report["targets"]["linux-py3.8-full-a"] = {"source": job}
+        job["case_problems"] = [
+            dict(
+                test=f"demo.test_{i}",
+                kind="failure",
+                message="ValueError: bad",
+                traceback=f"demo/model.py:{i}: in test",
+            )
+            for i in range(1, 7)
+        ]
+        for selection in aggregate.WORKFLOW_NAMES:
+            report.update(selection=selection, ref="triage/example")
+            md = aggregate.render(report, compact=True)
+            self.assertIn("Ref `triage/example`", md)
+            self.assertIn("Showing 6 of 6", md)
+            self.assertIn("Debug example - demo/model.py:6", md)
+            self.assertIn("Linux source / Python 3.8", md)
+            self.assertIn("demo.test_6", md)
 
     def test_dependency_stages(self):
         jobs = [
@@ -526,7 +564,7 @@ class AggregateTests(unittest.TestCase):
         self.assertIn("Runtime results and execution times", text)
         self.assertNotIn("<details open", text)
         self.assertIn("suite.broken", text)
-        self.assertIn("pytest with test results | 1 affected", text)
+        self.assertIn("Suites with failures or errors | 1 / 2", text)
         self.assertIn("NumPy-only smoke test", text)
         self.assertNotIn("Selected stage times", text)
         self.assertNotIn("Report error", text)
