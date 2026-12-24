@@ -232,6 +232,23 @@ class AggregateTests(unittest.TestCase):
             data = dict(report, selection=selection)
             md = aggregate.render(data, compact=True)
             self.assertIn(name, md)
+            common = [
+                "Results at a glance",
+                "Where tests failed",
+                "Run details",
+                "Test plan and CI checks",
+                "Compatibility by Python and OS",
+                "Runtime results and execution times",
+                "Reproduce affected checks",
+            ]
+            positions = [md.index(title) for title in common]
+            self.assertEqual(positions, sorted(positions))
+            self.assertEqual("Release readiness" in md, selection == "release")
+            self.assertEqual("by test profile" in md, selection == "health")
+            self.assertEqual("by installation method" in md, selection == "pr")
+            self.assertEqual(
+                "Affected installations by policy" in md, selection == "dependencies"
+            )
             self.assertEqual("No PR base comparison" in md, selection == "pr")
             self.assertEqual(
                 "Dependency policies" in md, selection in ("dependencies", "release")
@@ -254,8 +271,8 @@ class AggregateTests(unittest.TestCase):
         self.assertIn("- NumPy only / 1 installation", scope)
         report = dict(expected=2, upstream={}, simulations=1, pytest={}, targets=jobs)
         entries = [job for pair in jobs.values() for job in pair.values()]
-        lines = aggregate.component_summary(report, entries)
-        self.assertIn("| pytest reports received | 0 / 1 |", lines)
+        lines = aggregate.component_summary(report, entries, count)
+        self.assertIn(("pytest reports received", "0 / 1"), lines)
 
     def test_sixth_group_has_debug_example(self):
         self.write("source", status="failed")
@@ -287,9 +304,34 @@ class AggregateTests(unittest.TestCase):
             dict(status="missing"),
             dict(status="passed", policy="latest"),
         ]
-        lines = aggregate.policy_summary(jobs)
-        self.assertIn("| latest | 1 | 1 | 1 | 0 |", lines)
-        self.assertIn("| Unknown | 0 | 0 | 0 | 1 |", lines)
+        targets = {str(i): {"source": job} for i, job in enumerate(jobs)}
+        lines = aggregate.coverage_summary(dict(targets=targets), "dependencies")
+        self.assertIn("| latest | 3 | 1 | 2 | 0 |", lines)
+        self.assertIn("| Unknown | 1 | 0 | 0 | 1 |", lines)
+
+    def test_dependency_distribution_counts_each_installation_once(self):
+        targets = {
+            "a": {"source": dict(policy="latest"), "wheel": dict(policy="reference")}
+        }
+        records = {("a", "source"): [{}, {}]}
+        groups = [(("demo.py:1", "failure", "ValueError", True), records)]
+        report = dict(selection="dependencies", targets=targets)
+        lines = aggregate.dependency_distribution(report, groups)
+        self.assertIn("| `demo.py:1` (ValueError) | 1 | - |", lines)
+
+    def test_execution_totals_exclude_errors_and_skips(self):
+        counts = dict(tests=12, skipped=3, failures=2, errors=1)
+        report = dict(pytest=counts, upstream={})
+        lines = aggregate.results_overview(report, [], [], [], None)
+        self.assertIn("| 12 | 6 | 2 | 1 | 3 |", lines)
+
+    def test_missing_suites_are_not_reported_as_test_failures(self):
+        jobs = [dict(pytest=dict(tests=1, failures=1)), dict(status="missing")]
+        report = dict(pytest=dict(tests=1, failures=1), upstream={})
+        lines = aggregate.results_overview(report, [], [], jobs, 2)
+        md = "\n".join(lines)
+        self.assertIn("1 of 2 suites returned results", md)
+        self.assertIn("**1** reported failures or errors", md)
 
     def test_pass_summary(self):
         self.write("source")
