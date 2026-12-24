@@ -429,7 +429,7 @@ def target_title(key):
 def group_targets(report):
     groups = {}
     for key, pair in sorted(report["targets"].items()):
-        match = re.match(r"([^-]+)-py(\d+)\.(\d+)-([^-]+)", key)
+        match = target_parts(key)
         if match:
             system, major, minor, profile = match.groups()
             version = (int(major), int(minor))
@@ -817,19 +817,16 @@ POLICIES = {
     "latest": "Let pip resolve compatible NumPy and test dependencies.",
 }
 
-PURPOSES = {
-    "pr": "Check the proposed changes across selected compatibility targets.",
-    "health": "Check repository health across Python versions and installation methods.",
-    "dependencies": "Check how Nengo behaves under different dependency constraints.",
-    "release": "Check release readiness across supported targets and dependency policies.",
-}
+def target_parts(key):
+    """Return matrix dimensions when present. Local runs can use custom IDs."""
+    return re.match(r"([^-]+)-py(\d+)\.(\d+)-([^-]+)", key)
 
 
 def planned_scope(report):
     """Read the same target IDs used by the matrix and compatibility overview."""
     platforms, profiles, modes = {}, Counter(), Counter()
     for key, pair in report["targets"].items():
-        match = re.match(r"([^-]+)-py(\d+)\.(\d+)-([^-]+)", key)
+        match = target_parts(key)
         if not match:
             return [], None
         system, major, minor, profile = match.groups()
@@ -861,33 +858,61 @@ def planned_scope(report):
         "then install test dependencies and run pytest.",
         "",
     ]
+    if set(profiles) - {"runtime", "basic", "full"}:
+        return lines, None
     return lines, profiles["basic"] + profiles["full"]
 
 
-def policy_summary(jobs):
-    counts = {}
-    for job in jobs:
-        group = counts.setdefault(job.get("policy") or "Unknown", Counter())
-        if job["status"] == "failed":
-            group["pytest" if job.get("stage") == "pytest" else "other"] += 1
-        elif job["status"] == "passed":
-            group["passed"] += 1
-        else:
-            group["incomplete"] += 1
+def coverage_summary(report, selection):
+    """One unit per installation, including missing reports in the plan."""
+    heading, column = {
+        "pr": ("PR checks by installation method", "Method"),
+        "health": ("Repository health by test profile", "Profile"),
+        "dependencies": ("Dependency policies", "Policy"),
+    }[selection]
+    rows = {}
+    for key, pair in report["targets"].items():
+        parts = target_parts(key)
+        for mode, job in pair.items():
+            if selection == "dependencies":
+                label = job.get("policy") or "Unknown"
+            elif selection == "health":
+                label = parts[4].capitalize() if parts else "Unknown"
+            else:
+                label = "Editable source" if mode == "source" else mode.title()
+            rows.setdefault(label, Counter())[job["status"]] += 1
     lines = [
-        "### Dependency policies",
+        f"### {heading}",
         "",
-        "| Policy | Passed | Failed in pytest | Other failures | Incomplete |",
+        f"| {column} | Planned | Passed | Failed | Incomplete |",
         "|---|---:|---:|---:|---:|",
     ]
-    for policy, group in sorted(counts.items()):
-        cells = [str(group[k]) for k in ("passed", "pytest", "other", "incomplete")]
-        lines.append(f"| {cell(policy)} | " + " | ".join(cells) + " |")
-    lines.append("")
-    for policy, description in POLICIES.items():
-        if policy in counts:
-            lines.append(f"- `{policy}` / {description}")
-    return lines + [""]
+    for label, counts in sorted(rows.items()):
+        total = sum(counts.values())
+        passed, failed = counts["passed"], counts["failed"]
+        lines.append(
+            f"| {cell(label)} | {total} | {passed} | {failed} | "
+            f"{total - passed - failed} |"
+        )
+    lines.extend(
+        [
+            "",
+            "Counts are installations. Each must pass every check in its profile.",
+            "",
+        ]
+    )
+    if selection == "dependencies":
+        lines.extend(
+            f"- `{policy}` / {description}"
+            for policy, description in POLICIES.items()
+            if policy in rows
+        )
+        lines.append("")
+    return lines
+
+
+def disclosure(title, body):
+    return [f"<details><summary>{title}</summary>", "", *body, "", "</details>", ""]
 
 
 def health_summary(report):
@@ -913,37 +938,38 @@ def stage_label(stage):
     return "pytest with test results" if stage == "pytest" else stage
 
 
-def component_summary(report, jobs):
-    scope, planned = planned_scope(report)
-    lines = scope + ["### Validation results", "", "| Component | Result |", "|---|---|"]
+def suite_counts(jobs):
+    results = [job["pytest"] for job in jobs if job.get("pytest")]
+    failed = sum(bool(r.get("failures") or r.get("errors")) for r in results)
+    return len(results), failed
+
+
+def component_summary(report, jobs, planned):
+    """One shared accounting of planned jobs, received reports and failures."""
+    checks = []
     for key, title in (
         ("plan", "Planning"),
         ("infrastructure", "CI checks"),
-        ("build", "Build source distribution and wheel"),
+        ("build", "Source distribution and wheel"),
         ("static", "Static checks"),
     ):
         if key in report["upstream"]:
             outcome = report["upstream"][key]
             label = {"success": "PASS", "failure": "FAIL"}.get(outcome, outcome.upper())
-            lines.append(f"| {title} | {cell(label)} |")
+            checks.append((title, label))
     if report["expected"]:
-        lines.append(
-            f"| NumPy-only smoke test | {report['simulations']} / {report['expected']} passed |"
+        checks.append(
+            (
+                "NumPy-only smoke test",
+                f"{report['simulations']} / {report['expected']} passed",
+            )
         )
-    results = [j["pytest"] for j in jobs if j.get("pytest")]
-    if planned or results:
-        count = str(len(results)) if planned is None else f"{len(results)} / {planned}"
-        lines.append(f"| pytest reports received | {count} |")
-    if results:
-        failed = sum(bool(r.get("failures") or r.get("errors")) for r in results)
-        lines.append(f"| Suites with failures or errors | {failed} / {len(results)} |")
-    totals = report["pytest"]
-    if totals.get("tests"):
-        lines.append(
-            f"| Test results across installations | {totals['tests']:,} total, "
-            f"{totals.get('failures', 0)} failed, {totals.get('errors', 0)} errors, "
-            f"{totals.get('skipped', 0):,} skipped |"
-        )
+    received, failed = suite_counts(jobs)
+    if planned or received:
+        count = str(received) if planned is None else f"{received} / {planned}"
+        checks.append(("pytest reports received", count))
+    if received:
+        checks.append(("Suites with failures or errors", f"{failed} / {received}"))
     stages = Counter(
         j.get("stage") or j["status"]
         for j in jobs
@@ -951,8 +977,8 @@ def component_summary(report, jobs):
     )
     for stage, count in stages.most_common():
         noun = "installation" if count == 1 else "installations"
-        lines.append(f"| {cell(stage)} | {count} affected {noun} |")
-    return lines + [""]
+        checks.append((stage, f"{count} affected {noun}"))
+    return checks
 
 
 def affected_environments(records):
@@ -1005,8 +1031,7 @@ def failure_examples(report, groups):
 SUMMARY_GROUPS = 50
 
 
-def frequent_failures(report):
-    groups = failure_groups(report)
+def frequent_failures(report, groups):
     if not groups:
         counts = Counter(
             name
@@ -1023,7 +1048,8 @@ def frequent_failures(report):
             "|---|---:|",
         ]
         lines.extend(
-            f"| `{cell(name)}` | {count} |" for name, count in counts.most_common(SUMMARY_GROUPS)
+            f"| `{cell(name)}` | {count} |"
+            for name, count in counts.most_common(SUMMARY_GROUPS)
         )
         return lines + [
             "",
@@ -1046,6 +1072,7 @@ def frequent_failures(report):
         "Expand an example below for the test, environment and traceback. "
         "See `technical.md` for all occurrences.",
         "",
+        *dependency_distribution(report, groups[:SUMMARY_GROUPS]),
         *failure_examples(report, groups[:SUMMARY_GROUPS]),
     ]
 
@@ -1064,76 +1091,152 @@ def startup_diagnostics(jobs):
     ] + [""]
 
 
-def workflow_findings(report, selection, jobs):
-    lines = []
-    if selection in ("release", "dependencies") and jobs:
-        lines.extend(policy_summary(jobs))
-    if selection in ("health", "release") and jobs:
-        lines.extend(health_summary(report))
-    if selection == "health":
-        lines.extend(overview(report))
-    if selection in ("dependencies", "release"):
-        lines.extend(startup_diagnostics(jobs))
-    lines.extend(frequent_failures(report))
-    if selection in ("release", "dependencies"):
-        lines.extend(
-            [
-                "<details><summary>Compatibility overview by Python and OS</summary>",
-                "",
-                *overview(report),
-                "</details>",
-                "",
-            ]
-        )
-    elif selection != "health":
-        lines.extend(overview(report))
-    return lines
-
-
-def executive_summary(report):
-    selection = report.get("selection")
-    title = WORKFLOW_NAMES.get(selection, "Nengo CI")
-    jobs = [job for pair in report["targets"].values() for job in pair.values()]
+def dependency_distribution(report, groups):
+    """Show observations by policy without claiming that a version caused them."""
+    if report.get("selection") != "dependencies":
+        return []
+    policies = {
+        (key, mode): job.get("policy") or "Unknown"
+        for key, pair in report["targets"].items()
+        for mode, job in pair.items()
+    }
+    columns = sorted(set(policies.values()))
     lines = [
-        f"## {title} - {cell(report['status'].upper())}",
+        "#### Affected installations by policy",
         "",
-        f"Commit `{cell(report['revision'] or 'unknown')[:12]}` / "
-        f"**{report['passed']} / {report['expected']} installations passed all planned checks**",
+        "| Location | " + " | ".join(map(cell, columns)) + " |",
+        "|---|" + "---:|" * len(columns),
+    ]
+    for (location, kind, reason, matched), records in groups:
+        counts = Counter(policies[target] for target in records)
+        values = [str(counts[name]) if counts[name] else "-" for name in columns]
+        label = f"`{cell(location)}` ({cell(reason if matched else kind)})"
+        lines.append(f"| {label} | " + " | ".join(values) + " |")
+    return lines + [
+        "",
+        "A dash means no recorded failure. The test may have been skipped or absent.",
         "",
     ]
-    if report.get("ref"):
-        lines[2] += f" / Ref `{cell(report['ref'])}`"
-    if selection in PURPOSES:
-        lines.extend([PURPOSES[selection], ""])
+
+
+def results_overview(report, checks, groups, jobs, planned):
+    """Keep installation outcomes separate from individual JUnit records."""
+    lines = ["### Results at a glance", ""]
+    for title, outcome in checks:
+        if title in ("Planning", "CI checks") and outcome == "PASS":
+            continue
+        if title not in ("pytest reports received", "Suites with failures or errors"):
+            lines.append(f"- **{cell(title)}** - {cell(outcome)}")
+    received, failed = suite_counts(jobs)
+    if received or planned:
+        count = str(received) if planned is None else f"{received} of {planned}"
+        text = f"- **pytest** - {count} suites returned results."
+        if received:
+            text += f" **{failed}** reported failures or errors."
+        lines.append(text)
+    for name in ("setup", "download"):
+        state = report["upstream"].get(name)
+        if state and state != "success":
+            lines.append(f"- {name.capitalize()} / **{cell(state.upper())}**")
+    totals = Counter(report["pytest"])
+    if totals["tests"]:
+        passed = totals["tests"] - sum(
+            totals[key] for key in ("failures", "errors", "skipped")
+        )
+        passed_text = f"{passed:,}" if passed >= 0 else "Unknown"
+        lines.extend(
+            [
+                "",
+                "| Test executions | Passed | Failed | Errors | Skipped |",
+                "|---:|---:|---:|---:|---:|",
+                f"| {totals['tests']:,} | {passed_text} | {totals['failures']:,} | "
+                f"{totals['errors']:,} | {totals['skipped']:,} |",
+            ]
+        )
+    if groups:
+        noun = "group" if len(groups) == 1 else "groups"
+        lines.extend(["", f"**{len(groups)} failure {noun}** by location and outcome."])
+    return lines + [""]
+
+
+def workflow_focus(report, selection):
+    if selection == "release":
+        decision = {
+            "passed": "All planned CI checks passed. Publication is a separate decision.",
+            "failed": "Release blocked by failed checks.",
+            "incomplete": "Release readiness unknown because evidence is incomplete.",
+        }
+        return [
+            "### Release readiness",
+            "",
+            decision.get(report["status"], "Review the recorded checks."),
+            "",
+            *coverage_summary(report, "dependencies"),
+            "No comparison with the published release.",
+            "",
+        ]
+    if selection not in ("health", "pr", "dependencies"):
+        return []
+    lines = coverage_summary(report, selection)
     if selection == "pr":
         lines.extend(
             ["No PR base comparison. This run cannot identify regressions.", ""]
         )
-    if selection == "release":
-        verdict = {
-            "passed": "All reported checks passed.",
-            "failed": "Resolve failed checks before release.",
-            "incomplete": "Validation incomplete.",
-        }
-        lines.extend(
-            [
-                verdict.get(report["status"], "Review validation results.")
-                + " No comparison with the published release.",
-                "",
-            ]
-        )
-    lines.extend(component_summary(report, jobs))
+    return lines
+
+
+def executive_summary(report):
+    """All workflows share the same navigation and evidence, with one focus area."""
+    selection = report.get("selection")
+    title = WORKFLOW_NAMES.get(selection, "Nengo CI")
+    jobs = [job for pair in report["targets"].values() for job in pair.values()]
+    scope, planned = planned_scope(report)
+    groups = failure_groups(report)
+    checks = component_summary(report, jobs, planned)
+    revision = cell(report["revision"] or "unknown")[:12]
+    identity_line = f"Commit `{revision}`"
+    if report.get("ref"):
+        identity_line += f" / Ref `{cell(report['ref'])}`"
+    lines = [
+        f"## {title} - {cell(report['status'].upper())}",
+        "",
+        identity_line,
+        "",
+        *results_overview(report, checks, groups, jobs, planned),
+    ]
     append_issues(report, lines)
-    lines.append("")
-    lines.extend(workflow_findings(report, selection, jobs))
+    lines.extend(startup_diagnostics(jobs))
+    lines.extend(workflow_focus(report, selection))
+    lines.extend(frequent_failures(report, groups))
+    static = report.get("static")
+    if static:
+        counts = Counter(item["tool"] for item in static["findings"])
+        if static["generated"] or counts:
+            lines.extend(["### Static findings", ""])
+            if static["generated"]:
+                lines.append(f"- Generated files with issues / {len(static['generated'])}")
+            lines.extend(f"- {cell(k)} / {v}" for k, v in sorted(counts.items()))
+            lines.append("")
+        lines.extend(render_static(static, True, cell))
+    lines.extend(["### Run details", ""])
+    if checks:
+        scope.extend(["| Component | Result |", "|---|---|"])
+        scope.extend(f"| {cell(k)} | {cell(v)} |" for k, v in checks)
+        scope.append("")
+    if selection in ("health", "release"):
+        scope.extend(health_summary(report))
+    if scope:
+        lines.extend(disclosure("Test plan and CI checks", scope))
+    if report["targets"]:
+        lines.extend(disclosure("Compatibility by Python and OS", overview(report)))
+    lines.extend(runtime_details(report))
     lines.extend(
         [
-            "Open `technical.md` in the CI report for traces, versions and replay commands. The evidence archive contains the original logs.",
+            "See `technical.md` for all failures, versions and replay commands. "
+            "The evidence archive contains the original logs.",
             "",
         ]
     )
-    lines.extend(render_static(report.get("static"), True, cell))
-    lines.extend(runtime_details(report))
     return lines
 
 
