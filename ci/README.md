@@ -354,9 +354,11 @@ failures per policy. Release includes both views. No historical comparison
 is performed. Local runs without workflow metadata use a generic summary.
 
 The compatibility table combines profiles for each Python version, OS and
-mode. PASS requires every planned installation to pass. Any failure gives
-FAIL. Otherwise missing or blocked results give INCOMPLETE. A dash means no
-installation was planned. See technical.md for individual environments,
+mode. PASS requires every planned installation to pass. FAIL means all
+failed. PARTIAL means some passed and some failed. Missing or blocked results
+take precedence and give INCOMPLETE. A dash means no installation was planned.
+Expand a debug example for one test, its environment and a traceback excerpt.
+See technical.md for individual environments,
 all failure groups and stage times.
 Expand the reproduction section for commands. Use the original job logs for
 setup failures. A complete hosted run normally leaves three downloads.

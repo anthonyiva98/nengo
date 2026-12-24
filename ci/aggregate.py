@@ -753,12 +753,14 @@ def case_diagnostics(report):
 
 
 def compatibility_status(statuses):
-    """A failure takes precedence over missing evidence for another profile."""
+    """Summarize a cell without changing the overall workflow result."""
     if not statuses:
         return "-"
-    if "failed" in statuses:
-        return "**FAIL**"
-    return "PASS" if statuses == {"passed"} else "INCOMPLETE"
+    if statuses - {"passed", "failed"}:
+        return "INCOMPLETE"
+    if statuses == {"passed", "failed"}:
+        return "**PARTIAL**"
+    return "PASS" if "passed" in statuses else "**FAIL**"
 
 
 def compatibility_table(rows):
@@ -780,7 +782,9 @@ def compatibility_table(rows):
     lines.extend(
         [
             "",
-            "FAIL means at least one check failed. INCOMPLETE means evidence is missing. A dash means no check was planned.",
+            "PASS means all installations passed. PARTIAL means some passed and some failed. "
+            "FAIL means all failed. INCOMPLETE means at least one result is unavailable. "
+            "A dash means no installation was planned.",
             "",
         ]
     )
@@ -881,6 +885,34 @@ def component_summary(report, jobs):
     return lines + [""]
 
 
+def failure_examples(report, groups):
+    """Show one observed example per visible group, without inferring a cause."""
+    lines = []
+    for (location, _, _, _), records in groups:
+        (key, mode), items = next(iter(records.items()))
+        job = report["targets"][key][mode]
+        item = items[0]
+        lines.extend(
+            [
+                f"<details><summary>Debug example - {cell(location)}</summary>",
+                "",
+                f"{target_title(key)} / {cell(mode)} / NumPy {cell(job.get('numpy') or '-')}",
+                "",
+                f"**Test** `{cell(item['test'])}`",
+                "",
+                f"**Target** `{cell(key)}`",
+                "",
+            ]
+        )
+        for text, limit in ((item["message"], 400), (item["traceback"], 800)):
+            excerpt = case_excerpt(text, limit)
+            if excerpt:
+                lines.extend("    " + line for line in excerpt.splitlines())
+                lines.append("")
+        lines.extend(["</details>", ""])
+    return lines
+
+
 def frequent_failures(report):
     groups = failure_groups(report)
     if not groups:
@@ -920,6 +952,7 @@ def frequent_failures(report):
         "",
         f"Showing {min(5, len(groups))} of {len(groups)} groups. Shared locations can have different causes.",
         "",
+        *failure_examples(report, groups[:5]),
     ]
 
 

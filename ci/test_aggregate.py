@@ -275,7 +275,11 @@ class AggregateTests(unittest.TestCase):
         }
         md = "\n".join(aggregate.overview(dict(targets=targets)))
         self.assertIn("| 3.8 | - | - | PASS | PASS |", md)
-        self.assertIn("| 3.13 | **FAIL** | INCOMPLETE | - | - |", md)
+        self.assertIn("| 3.13 | INCOMPLETE | INCOMPLETE | - | - |", md)
+        del targets["linux-py3.13-full-c"]
+        md = "\n".join(aggregate.overview(dict(targets=targets)))
+        self.assertIn("| 3.13 | **PARTIAL** | INCOMPLETE | - | - |", md)
+        self.assertEqual(aggregate.compatibility_status({"failed"}), "**FAIL**")
         self.assertLess(md.index("3.8"), md.index("3.13"))
         self.assertNotIn("macOS", md)
         del targets["windows-py3.8-full-d"]
@@ -322,7 +326,9 @@ class AggregateTests(unittest.TestCase):
         self.assertIn("first trace", technical)
         self.assertIn("fixture failed", technical)
         self.assertNotIn("captured output", technical)
-        self.assertNotIn("first trace", aggregate.render(report, compact=True))
+        summary = aggregate.render(report, compact=True)
+        self.assertIn("first trace", summary)
+        self.assertNotIn("captured output", summary)
 
     def test_failure_keys(self):
         item = dict(
@@ -369,7 +375,12 @@ class AggregateTests(unittest.TestCase):
         for mode in aggregate.MODES:
             self.assertEqual(md.count(f"demo/model.py:12: in {mode}"), 2)
             self.assertIn(f"python ci/run.py --install {mode}", md)
-        self.assertNotIn("Test failure groups", aggregate.render(report, compact=True))
+        summary = aggregate.render(report, compact=True)
+        self.assertNotIn("Test failure groups", summary)
+        self.assertEqual(summary.count("<details><summary>Debug example - "), 1)
+        self.assertIn("demo.test_case", summary)
+        self.assertIn("KeyError: missing", summary)
+        self.assertIn("demo/model.py:12: in source", summary)
 
     def test_case_excerpt(self):
         self.assertNotIn(
