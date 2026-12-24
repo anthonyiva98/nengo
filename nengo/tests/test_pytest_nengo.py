@@ -127,4 +127,5 @@ def test_report_collectionfinish(pytester):
     output = pytester.runpytest_subprocess(str(test_dir))
 
     output.stdout.fnmatch_lines(["Nengo core tests collected"])
-    assert output.parseoutcomes() == {"passed": 1}
+    assert output.ret == 0
+    output.assert_outcomes(passed=1)
