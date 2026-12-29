@@ -478,9 +478,7 @@ class HtmlProgressBar(ProgressBar):  # pragma: no cover
                     </style>
                     &nbsp;
                   </div>
-                </div>""".format(
-                uuid=self.uuid
-            )
+                </div>""".format(uuid=self.uuid)
 
     def _js_update(self, progress):
         if progress is None:
@@ -517,8 +515,8 @@ class HtmlProgressBar(ProgressBar):  # pragma: no cover
         else:
             finish = ""
 
-        return Javascript(  # pylint: disable=possibly-used-before-assignment
-            f"""
+        # pylint: disable-next=possibly-used-before-assignment
+        return Javascript(f"""
               (function () {{
                   var root = document.getElementById('{self._uuid}');
                   var text = root.getElementsByClassName('pb-text')[0];
@@ -528,8 +526,7 @@ class HtmlProgressBar(ProgressBar):  # pragma: no cover
                   {update}
                   {finish}
               }})();
-        """
-        )
+        """)
 
     def _update_known_steps(self, progress):
         return """
@@ -542,9 +539,7 @@ class HtmlProgressBar(ProgressBar):  # pragma: no cover
             fill.style.width = '{progress}%';
             fill.style.animation = 'none';
             fill.style.backgroundImage = 'none'
-        """.format(
-            progress=100.0 * progress.progress
-        )
+        """.format(progress=100.0 * progress.progress)
 
     def _update_unknown_steps(self, progress):
         return """

@@ -1200,7 +1200,9 @@ def test_learning_rule_equality():
         ens = nengo.Ensemble(10, 1)
         lr = nengo.PES()
         conn0 = nengo.Connection(ens, ens, learning_rule_type=lr)
-        assert conn0.learning_rule == conn0.learning_rule
+        # Each access creates a new wrapper for the same connection.
+        learning_rule = conn0.learning_rule
+        assert learning_rule == conn0.learning_rule
         assert conn0.learning_rule != lr
 
         conn1 = nengo.Connection(ens, ens, learning_rule_type=[lr, nengo.PES()])

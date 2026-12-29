@@ -60,8 +60,7 @@ def test_register_builder_twice_warning():
 
 @pytest.mark.skipif(sys.version_info < (3, 6, 0), reason="requires ordered dicts")
 def test_deterministic_op_order(tmp_path):
-    code = textwrap.dedent(
-        """
+    code = textwrap.dedent("""
     import nengo
 
     with nengo.Network(seed=0) as net:
@@ -81,8 +80,7 @@ def test_deterministic_op_order(tmp_path):
             print(s._name)
             print(s.shape)
             print(s.initial_value)
-    """
-    )
+    """)
     tmp_path = tmp_path / "test.py"
     tmp_path.write_text(code, encoding="utf-8")
 
