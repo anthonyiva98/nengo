@@ -7,14 +7,14 @@ from collections import Counter
 
 def generated(lines):
     """Read the per-file headings, leaving the full diffs in generation.log."""
+    # NengoBones also checks unconfigured templates. "File not found" is
+    # informational there. Keep the raw log and use the actual check status.
     issues = []
     for name, line in zip(lines, lines[1:]):
         if name.startswith(" ") or not name.endswith(":"):
             continue
         if line.startswith("  Content does not match"):
             issues.append((name[:-1], "Content mismatch"))
-        elif line.strip() == "File not found":
-            issues.append((name[:-1], "Missing file"))
     return issues
 
 

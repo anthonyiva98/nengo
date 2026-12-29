@@ -509,6 +509,20 @@ class AggregateTests(unittest.TestCase):
         self.assertTrue(text.startswith("start"))
         self.assertTrue(text.endswith("end"))
 
+    def test_unconfigured_template_is_not_a_generation_failure(self):
+        folder = self.root / "static"
+        folder.mkdir()
+        (folder / "generation.log").write_text("optional.txt:\n  File not found\n")
+        (folder / "static.log").write_text("")
+        for outcome in ("success", "failure"):
+            status = dict(
+                revision="abcdef", generation_and_check=outcome, static_script="success"
+            )
+            (folder / "status.json").write_text(json.dumps(status))
+            data = aggregate.collect(self.root)["static"]
+            self.assertEqual(data["generated"], [])
+            self.assertEqual(data["generation"], outcome)
+
     def test_static_evidence(self):
         self.write("source")
         folder = self.root / "reports-static-1" / "static"
@@ -532,7 +546,10 @@ class AggregateTests(unittest.TestCase):
             "$ other\nCOMMAND 'other' FAILED\n"
         )
         report = aggregate.collect(self.root, upstream={"static": "failure"})
-        self.assertEqual(len(report["static"]["generated"]), 2)
+        self.assertEqual(
+            report["static"]["generated"],
+            [{"path": "a.txt", "issue": "Content mismatch"}],
+        )
         self.assertEqual(len(report["static"]["findings"]), 5)
         self.assertEqual(report["static"]["missing_logs"], [])
         page = aggregate.render(report, compact=True)
