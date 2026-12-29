@@ -1,19 +1,13 @@
-name: CI testing
+name: Legacy CI comparison
+run-name: Legacy CI - ${{ github.event.head_commit.message }}
+
+# Fork-only experiment. Push this branch to exercise both original test tiers.
 on:
-  pull_request: {}
   push:
-    branches:
-      - main
-      - release-candidate-*
-    tags:
-      - v*
-  workflow_dispatch:
-    inputs:
-      debug_enabled:
-        description: Run the build with SSH debugging enabled
-        type: boolean
-        required: false
-        default: false
+    branches: [comparison/legacy]
+
+permissions:
+  contents: read
 
 defaults:
   run:
@@ -21,14 +15,15 @@ defaults:
 
 jobs:
   static:
+    if: github.repository == 'anthonyiva98/nengo'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: nengo/nengo-bones/actions/setup@main
+      - uses: nengo/nengo-bones/actions/setup@57b79922af1568fcea4994cff9a53282c8d42821
         with:
           python-version: "3.8"
-      - uses: nengo/nengo-bones/actions/generate-and-check@main
-      - uses: nengo/nengo-bones/actions/run-script@main
+      - uses: nengo/nengo-bones/actions/generate-and-check@57b79922af1568fcea4994cff9a53282c8d42821
+      - uses: nengo/nengo-bones/actions/run-script@57b79922af1568fcea4994cff9a53282c8d42821
         with:
           name: static
   test:
@@ -55,22 +50,23 @@ jobs:
       TEST_ARGS: ${{ matrix.test_args }}
       NUMPY: numpy
     steps:
-      - uses: nengo/nengo-bones/actions/setup@main
+      - uses: nengo/nengo-bones/actions/setup@57b79922af1568fcea4994cff9a53282c8d42821
         with:
           python-version: ${{ matrix.python }}
-      - uses: nengo/nengo-bones/actions/generate-and-check@main
-      - uses: nengo/nengo-bones/actions/run-script@main
+      - uses: nengo/nengo-bones/actions/generate-and-check@57b79922af1568fcea4994cff9a53282c8d42821
+      - uses: nengo/nengo-bones/actions/run-script@57b79922af1568fcea4994cff9a53282c8d42821
         with:
           name: ${{ matrix.script }}
-      - uses: actions/upload-artifact@v3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && matrix.coverage-name }}
         with:
-          name: coverage-${{ matrix.coverage-name }}
+          name: legacy-coverage-${{ matrix.coverage-name }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .coverage
+          include-hidden-files: true
+  # Exercise the extended matrix without a release branch or tag.
   test-all:
     needs:
       - test
-    if: ${{ startsWith(github.ref_name, 'release-candidate-') }}
     timeout-minutes: 45
     strategy:
       matrix:
@@ -92,58 +88,10 @@ jobs:
     env:
       NUMPY: numpy==${{ matrix.numpy }}
     steps:
-      - uses: nengo/nengo-bones/actions/setup@main
+      - uses: nengo/nengo-bones/actions/setup@57b79922af1568fcea4994cff9a53282c8d42821
         with:
           python-version: ${{ matrix.python }}
-      - uses: nengo/nengo-bones/actions/generate-and-check@main
-      - uses: nengo/nengo-bones/actions/run-script@main
+      - uses: nengo/nengo-bones/actions/generate-and-check@57b79922af1568fcea4994cff9a53282c8d42821
+      - uses: nengo/nengo-bones/actions/run-script@57b79922af1568fcea4994cff9a53282c8d42821
         with:
           name: test
-  docs:
-    needs:
-      - static
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      GH_TOKEN: ${{ secrets.PUBLIC_GH_TOKEN }}
-    steps:
-      - uses: nengo/nengo-bones/actions/setup@main
-        with:
-          python-version: "3.8"
-      - name: Install non-Python dependencies
-        run: |
-          sudo apt-get install -y graphviz
-          micromamba install pandoc
-      - uses: nengo/nengo-bones/actions/generate-and-check@main
-      - uses: nengo/nengo-bones/actions/run-script@main
-        with:
-          name: docs
-  coverage:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs:
-      - test
-    if: ${{ always() }}
-    steps:
-      - uses: nengo/nengo-bones/actions/coverage-report@main
-  deploy:
-    needs:
-      - test
-      - docs
-    if: >-
-      startsWith(github.ref_name, 'release-candidate-') ||
-      (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Write .pypirc to file
-        run: |
-          echo '${{ secrets.PYPIRC_FILE }}' > ~/.pypirc
-      - uses: actions/checkout@v3
-      - uses: nengo/nengo-bones/actions/setup@main
-        with:
-          python-version: "3.10"
-      - uses: nengo/nengo-bones/actions/generate-and-check@main
-      - uses: nengo/nengo-bones/actions/run-script@main
-        with:
-          name: deploy
