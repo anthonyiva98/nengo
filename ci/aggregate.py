@@ -704,6 +704,13 @@ def investigation(lines, records, report):
         lines.extend(["</details>", ""])
 
 
+FAILURE_COUNTS = (
+    "Each failed test or error counts as one occurrence. "
+    "An installation is one OS, Python version and dependency configuration, "
+    "tested from source or a wheel. Each installation counts once per group."
+)
+
+
 def case_diagnostics(report):
     groups = failure_groups(report)
     if not groups:
@@ -713,7 +720,9 @@ def case_diagnostics(report):
         "",
         "Grouped by the last matching package frame and exception type. Shared locations can have different causes. Unrecognized failures retain their test IDs.",
         "",
-        "| Group | Location or test | Exception or outcome | Records | Installations |",
+        FAILURE_COUNTS,
+        "",
+        "| Group | Location or test | Exception or outcome | Failure occurrences | Affected installations |",
         "|---|---|---|---:|---:|",
     ]
     sections = []
@@ -816,6 +825,7 @@ POLICIES = {
     "latest-extras": "Keep reference pytest while pip resolves NumPy and extras.",
     "latest": "Let pip resolve compatible NumPy and test dependencies.",
 }
+
 
 def target_parts(key):
     """Return matrix dimensions when present. Local runs can use custom IDs."""
@@ -1044,7 +1054,7 @@ def frequent_failures(report, groups):
         lines = [
             "### Most frequent failed tests",
             "",
-            "| Test ID | Installations |",
+            "| Test ID | Affected installations |",
             "|---|---:|",
         ]
         lines.extend(
@@ -1059,7 +1069,9 @@ def frequent_failures(report, groups):
     lines = [
         "### Where tests failed",
         "",
-        "| Location or test | Exception or outcome | Records | Installations |",
+        FAILURE_COUNTS,
+        "",
+        "| Location or test | Exception or outcome | Failure occurrences | Affected installations |",
         "|---|---|---:|---:|",
     ]
     for (location, kind, reason, matched), records in groups[:SUMMARY_GROUPS]:
@@ -1214,7 +1226,9 @@ def executive_summary(report):
         if static["generated"] or counts:
             lines.extend(["### Static findings", ""])
             if static["generated"]:
-                lines.append(f"- Generated files with issues / {len(static['generated'])}")
+                lines.append(
+                    f"- Generated files with issues / {len(static['generated'])}"
+                )
             lines.extend(f"- {cell(k)} / {v}" for k, v in sorted(counts.items()))
             lines.append("")
         lines.extend(render_static(static, True, cell))

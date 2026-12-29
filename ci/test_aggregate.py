@@ -232,6 +232,9 @@ class AggregateTests(unittest.TestCase):
             data = dict(report, selection=selection)
             md = aggregate.render(data, compact=True)
             self.assertIn(name, md)
+            for text in (md, technical):
+                self.assertIn("| Failure occurrences | Affected installations |", text)
+                self.assertIn("Each installation counts once per group.", text)
             common = [
                 "Results at a glance",
                 "Where tests failed",
