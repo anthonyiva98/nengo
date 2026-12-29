@@ -33,7 +33,7 @@ def check_ipy_version(min_version):
         import IPython as ipy  # pylint: disable=import-outside-toplevel
 
         return ipy.version_info >= min_version
-    except ImportError:  # pragma: no cover
+    except ImportError:
         return False
 
 
