@@ -91,21 +91,21 @@ def test_cont2discrete_other_methods(allclose):
 
 
 def test_tf2zpk():
-    (a, b, c) = tf2zpk(1, 2)
+    a, b, c = tf2zpk(1, 2)
     assert a.size == 0
     assert b.size == 0
     assert c == 0.5
 
 
 def test_zpk2tf():
-    (b, a) = zpk2tf([[1], [2]], [3], 3.0)
+    b, a = zpk2tf([[1], [2]], [3], 3.0)
     z = [[1], [2]]
     z = np.atleast_1d(z)
     assert len(z.shape) > 1
     assert a.all() == 1
     assert b.all() == 1
 
-    (b, a) = zpk2tf([0], [1], 3.0)
+    b, a = zpk2tf([0], [1], 3.0)
     z = [0]
     z = np.atleast_1d(z)
     assert len(z.shape) <= 1
