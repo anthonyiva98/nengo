@@ -553,20 +553,46 @@ def version_tables(report):
     return lines
 
 
+RUNTIME_COLUMNS = "OS | Python | Profile | NumPy | Policy | Install"
+
+
+def runtime_columns(key, mode, job):
+    """Show observed versions. A planned NumPy pin may never have installed."""
+    match = target_parts(key)
+    if match:
+        system, major, minor, profile = match.groups()
+        system = OS_NAMES.get(system, system)
+        version = f"{major}.{minor}"
+    else:
+        # Preserve custom local IDs when no matrix dimensions are available.
+        system, version, profile = key, "-", "-"
+    return [
+        system,
+        job.get("python") or version,
+        profile.capitalize(),
+        job.get("numpy") or "-",
+        job.get("policy") or "-",
+        mode,
+    ]
+
+
 def runtime_details(report):
     lines = [
         "<details><summary>Runtime results and execution times</summary>",
         "",
-        "| Target | Install | Simulation | Runner time |",
-        "|---|---|---|---:|",
+        f"| {RUNTIME_COLUMNS} | Simulation | Runner time |",
+        "|---|---|---|---|---|---|---|---:|",
     ]
     for key, pair in sorted(report["targets"].items()):
-        for mode, job in pair.items():
+        for mode in MODES:
+            if mode not in pair:
+                continue
+            job = pair[mode]
             seconds = job.get("seconds")
             duration = f"{seconds:.1f}s" if seconds is not None else "-"
-            lines.append(
-                f"| {cell(key)} | {cell(mode)} | {cell(job.get('simulation', '-'))} | {duration} |"
-            )
+            values = runtime_columns(key, mode, job)
+            values.extend([job.get("simulation", "-"), duration])
+            lines.append("| " + " | ".join(map(cell, values)) + " |")
     return lines + ["", "</details>", ""]
 
 
@@ -1311,6 +1337,7 @@ def executive_summary(report):
         identity_line,
         "",
         *results_overview(report, groups, jobs, planned),
+        *overview(report),
     ]
     append_issues(report, lines)
     lines.extend(startup_diagnostics(jobs))
@@ -1328,8 +1355,6 @@ def executive_summary(report):
         scope.extend(health_summary(report))
     if scope:
         lines.extend(disclosure("Test plan and CI checks", scope))
-    if report["targets"]:
-        lines.extend(disclosure("Compatibility by Python and OS", overview(report)))
     lines.extend(runtime_details(report))
     lines.extend(
         [
@@ -1487,8 +1512,8 @@ def render(report, *, compact=False):
                 "",
                 "<details><summary>Runtime results and stage times</summary>",
                 "",
-                "| Target | Install | Result | Python | NumPy | Simulation | pytest | Runner time |",
-                "|---|---|---|---|---|---|---|---:|",
+                f"| {RUNTIME_COLUMNS} | Result | Simulation | pytest | Runner time |",
+                "|---|---|---|---|---|---|---|---|---|---:|",
             ]
         )
         commands, timings = installation_details(report, lines)
@@ -1498,8 +1523,8 @@ def render(report, *, compact=False):
             lines.extend(
                 [
                     "",
-                    "| Target - install | Runtime install | Test dependencies | pytest |",
-                    "|---|---:|---:|---:|",
+                    f"| {RUNTIME_COLUMNS} | Runtime install | Test deps | pytest |",
+                    "|---|---|---|---|---|---|---:|---:|---:|",
                     *timings,
                 ]
             )
@@ -1572,12 +1597,10 @@ def installation_details(report, lines):
             seconds = job.get("seconds")
             stages = job.get("stages", {})
             sim = job.get("simulation", "-")
+            dimensions = runtime_columns(key, mode, job)
             values = [
-                key,
-                mode,
+                *dimensions,
                 status,
-                job.get("python") or "-",
-                job.get("numpy") or "-",
                 sim,
                 counts,
                 f"{seconds:.1f}s" if seconds is not None else "-",
@@ -1587,7 +1610,7 @@ def installation_details(report, lines):
             if stages:
                 timings.append(
                     "| "
-                    + label
+                    + " | ".join(map(cell, dimensions))
                     + " | "
                     + " | ".join(
                         (

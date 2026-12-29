@@ -223,6 +223,28 @@ class AggregateTests(unittest.TestCase):
         self.assertIn("`case6`", aggregate.render(report))
         self.assertEqual(md.count("<details>"), md.count("</details>"))
 
+    def test_runtime_dimensions(self):
+        key = "linux-py3.10-full-np1.0-reference"
+        job = dict(
+            python="3.10.22",
+            numpy="2.2.6",
+            policy="reference",
+            status="passed",
+            stages={"pytest": 1.0},
+        )
+        report = {"targets": {key: {"source": job}}}
+        row = "| Linux | 3.10.22 | Full | 2.2.6 | reference | source |"
+        self.assertIn(row, aggregate.runtime_details(report)[4])
+        lines = []
+        _, timings = aggregate.installation_details(report, lines)
+        self.assertIn(row, lines[0])
+        self.assertIn(row, timings[0])
+        self.assertEqual(
+            aggregate.runtime_columns(key, "wheel", {}),
+            ["Linux", "3.10", "Full", "-", "-", "wheel"],
+        )
+        self.assertEqual(aggregate.runtime_columns("custom", "wheel", {})[0], "custom")
+
     def test_workflow_summaries(self):
         self.write("source", status="failed")
         self.write("wheel")
@@ -240,10 +262,10 @@ class AggregateTests(unittest.TestCase):
                 self.assertIn("Each installation counts once per group.", text)
             common = [
                 "Results at a glance",
+                "### Compatibility overview",
                 "Where tests failed",
                 "Run details",
                 "Test plan and CI checks",
-                "Compatibility by Python and OS",
                 "Runtime results and execution times",
                 "Reproduce affected checks",
             ]
