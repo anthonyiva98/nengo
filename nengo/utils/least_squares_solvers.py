@@ -396,7 +396,7 @@ class RandomizedSVD(LeastSquaresSolver):
             self.n_components,
             n_oversamples=self.n_oversamples,
             n_iter=self.n_iter,
-            random_state=rng.mtrand.RandomState(),
+            random_state=rng.randint(npext.maxint),
         )
         si = s / (s**2 + m * sigma**2)
         X = np.dot(V.T, si[:, None] * np.dot(U.T, Y))
