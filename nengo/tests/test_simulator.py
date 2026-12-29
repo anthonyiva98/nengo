@@ -1,6 +1,6 @@
-import importlib
 import logging
 import pickle
+from importlib.metadata import entry_points
 
 import numpy as np
 import pytest
@@ -188,7 +188,15 @@ def test_warn_on_opensim_del(Simulator):
 
 
 def test_entry_point(Simulator):
-    sims = [ep.load() for ep in importlib.metadata.entry_points(group="nengo.backends")]
+    entries = entry_points()
+    if hasattr(entries, "select"):
+        # Python 3.10+ supports selecting entry points by group.
+        backends = entries.select(group="nengo.backends")
+    else:
+        # Python 3.8 and 3.9 return a dictionary keyed by group name.
+        backends = entries.get("nengo.backends", ())
+
+    sims = [ep.load() for ep in backends]
     assert Simulator in sims
 
 
