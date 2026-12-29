@@ -29,6 +29,7 @@ Release history
 - Stop using numpy.core for numpy>=2 due to deprecation
 - Fixed the ``pytest_nengo`` plugin failing to load with pytest 9
 - Fixed ``Synapse.filt`` on 1-D signals with numpy>=2.4, and with ``copy=False`` with numpy>=2
+- Fixed ``RandomizedSVD`` failing when called with a ``RandomState``, and ignoring the seed
 
 4.1.0 (May 29, 2025)
 ====================
