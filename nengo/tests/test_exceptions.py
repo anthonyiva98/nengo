@@ -26,6 +26,7 @@ from nengo.exceptions import (
 from nengo.params import ObsoleteParam
 from nengo.rc import RC_DEFAULTS, rc
 from nengo.utils.builder import generate_graphviz
+from nengo.utils.threading import ThreadLocalStack
 
 
 def check_tb_entries(entries, name_statement_pairs):
@@ -321,8 +322,12 @@ def test_fingerprint_error():
     )
 
 
-def test_network_context_error(request):
-    request.addfinalizer(nengo.Network.context.clear)
+def test_network_context_error(monkeypatch):
+    # Corrupt only temporary stacks. Network.__exit__ raises before it can
+    # pop the config, so let pytest restore both original stacks at teardown.
+    for owner in (nengo.Network, nengo.Config):
+        stack = ThreadLocalStack(maxsize=owner.context.maxsize)
+        monkeypatch.setattr(owner, "context", stack)
 
     with pytest.raises(NetworkContextError) as excinfo:
         with nengo.Network(label="net"):
