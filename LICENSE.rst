@@ -4,7 +4,7 @@
 Nengo license
 *************
 
-Copyright (c) 2013-2025 Nengo Developers
+Copyright (c) 2013-2026 Nengo Developers
 
 **GPL v2 License**
 
