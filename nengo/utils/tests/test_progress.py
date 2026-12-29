@@ -1,4 +1,5 @@
 import sys
+import threading
 import time
 from collections import namedtuple
 
@@ -29,19 +30,39 @@ class ProgressBarMock(ProgressBar):
         super().__init__()
         self.n_update_calls = 0
         self.updates = []
+        self.updated = threading.Condition()
         self.closed = False
 
     def update(self, progress):
-        self.n_update_calls += 1
-        self.updates.append(
-            Update(
-                name_during=progress.name_during,
-                name_after=progress.name_after,
-                n_steps=progress.n_steps,
-                max_steps=progress.max_steps,
-                finished=progress.finished,
-            )
+        update = Update(
+            name_during=progress.name_during,
+            name_after=progress.name_after,
+            n_steps=progress.n_steps,
+            max_steps=progress.max_steps,
+            finished=progress.finished,
         )
+        with self.updated:
+            self.n_update_calls += 1
+            self.updates.append(update)
+            self.updated.notify_all()
+
+    def wait_for_update(self, name, n_steps):
+        # Only the latest update counts. The initial total can have the same
+        # step count as the total shown after the first stage.
+        def matches():
+            if not self.updates:
+                return False
+            latest = self.updates[-1]
+            return latest.name_during == name and latest.n_steps == n_steps
+
+        # Wake as soon as the tracker publishes the expected state. Bound the
+        # wait so a missing update fails the test even if the worker stops.
+        with self.updated:
+            if not self.updated.wait_for(matches, timeout=2.0):
+                last = self.updates[-1] if self.updates else None
+                pytest.fail(
+                    f"Expected {name} at step {n_steps}, last update was {last!r}"
+                )
 
     def close(self):
         self.closed = True
@@ -208,7 +229,6 @@ def test_write_progress_to_file(tmp_path):
 )
 def test_progress_tracker():
     update_interval = 0.001
-    sleep_interval = 20 * update_interval
     stages = 4
     steps = 3
     total_progress = Progress(name_during="total_prog", max_steps=stages)
@@ -224,13 +244,9 @@ def test_progress_tracker():
             with sub_progress:
                 for j in range(steps):
                     sub_progress.step()
-                    time.sleep(sleep_interval)
-                    assert progress_bar.updates[-1].name_during == f"stage{i}"
-                    assert progress_bar.updates[-1].n_steps == j + 1
+                    progress_bar.wait_for_update(f"stage{i}", j + 1)
 
-            time.sleep(sleep_interval)
-            assert progress_bar.updates[-1].name_during == "total_prog"
-            assert progress_bar.updates[-1].n_steps == i
+            progress_bar.wait_for_update("total_prog", i)
 
     assert progress_bar.closed
 
