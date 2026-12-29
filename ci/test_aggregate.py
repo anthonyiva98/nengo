@@ -31,7 +31,7 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(md.count("| OS |"), 2)
         self.assertIn("| `both` | X | X | X | X |", md)
         self.assertIn("| `only&#124;source` | X | - | X | - |", md)
-        self.assertIn("source: numpy==1 / wheel: numpy==2", md)
+        self.assertIn("source: numpy==1 - wheel: numpy==2", md)
 
     def test_collapsed_failures(self):
         def pair(path):
@@ -232,6 +232,9 @@ class AggregateTests(unittest.TestCase):
             data = dict(report, selection=selection)
             md = aggregate.render(data, compact=True)
             self.assertIn(name, md)
+            self.assertIn("| Section | Result | Notes |", md)
+            self.assertIn("| **pytest** | **FAIL** |", md)
+            self.assertEqual("**Basic** runs pytest" in md, selection == "health")
             for text in (md, technical):
                 self.assertIn("| Failure occurrences | Affected installations |", text)
                 self.assertIn("Each installation counts once per group.", text)
@@ -270,8 +273,8 @@ class AggregateTests(unittest.TestCase):
         }
         scope, count = aggregate.planned_scope(dict(targets=jobs))
         self.assertEqual(count, 1)
-        self.assertIn("- Windows / Python 3.13", scope)
-        self.assertIn("- NumPy only / 1 installation", scope)
+        self.assertIn("- Windows - Python 3.13", scope)
+        self.assertIn("- NumPy only - 1 installation", scope)
         report = dict(expected=2, upstream={}, simulations=1, pytest={}, targets=jobs)
         entries = [job for pair in jobs.values() for job in pair.values()]
         lines = aggregate.component_summary(report, entries, count)
@@ -297,7 +300,7 @@ class AggregateTests(unittest.TestCase):
             self.assertIn("Ref `triage/example`", md)
             self.assertIn("Showing 6 of 6", md)
             self.assertIn("Debug example - demo/model.py:6", md)
-            self.assertIn("Linux source / Python 3.8", md)
+            self.assertIn("Linux source - Python 3.8", md)
             self.assertIn("demo.test_6", md)
 
     def test_dependency_stages(self):
@@ -325,16 +328,48 @@ class AggregateTests(unittest.TestCase):
     def test_execution_totals_exclude_errors_and_skips(self):
         counts = dict(tests=12, skipped=3, failures=2, errors=1)
         report = dict(pytest=counts, upstream={})
-        lines = aggregate.results_overview(report, [], [], [], None)
+        lines = aggregate.results_overview(report, [], [], None)
         self.assertIn("| 12 | 6 | 2 | 1 | 3 |", lines)
 
     def test_missing_suites_are_not_reported_as_test_failures(self):
         jobs = [dict(pytest=dict(tests=1, failures=1)), dict(status="missing")]
         report = dict(pytest=dict(tests=1, failures=1), upstream={})
-        lines = aggregate.results_overview(report, [], [], jobs, 2)
+        lines = aggregate.results_overview(report, [], jobs, 2)
         md = "\n".join(lines)
         self.assertIn("1 of 2 suites returned results", md)
         self.assertIn("**1** reported failures or errors", md)
+
+    def test_overview_distinguishes_missing_and_failed_checks(self):
+        report = dict(expected=2, simulations=1, pytest={}, upstream={})
+        passing = dict(status="passed", simulation="passed", pytest=dict(tests=1))
+        missing = dict(status="missing")
+        jobs = [passing, missing]
+        md = "\n".join(aggregate.results_overview(report, [], jobs, 2))
+        self.assertIn("| **NumPy-only smoke test** | **INCOMPLETE** |", md)
+        self.assertIn("| **pytest** | **INCOMPLETE** |", md)
+        missing.update(stage="simulation", status="failed", simulation="failed")
+        md = "\n".join(aggregate.results_overview(report, [], jobs, 2))
+        self.assertIn("| **NumPy-only smoke test** | **FAIL** |", md)
+        self.assertIn("| **pytest** | **INCOMPLETE** |", md)
+        missing.update(stage="pytest without test results", simulation="passed")
+        report["simulations"] = 2
+        md = "\n".join(aggregate.results_overview(report, [], jobs, 2))
+        self.assertIn("| **NumPy-only smoke test** | **PASS** |", md)
+        self.assertIn("| **pytest** | **FAIL** |", md)
+        self.assertIn("before producing results", md)
+
+    def test_overview_runtime_only(self):
+        report = dict(expected=1, simulations=1, pytest={}, upstream={})
+        md = "\n".join(aggregate.results_overview(report, [], [], 0))
+        self.assertIn("1 / 1 passed", md)
+        self.assertNotIn("**pytest**", md)
+
+    def test_static_failure_does_not_fail_pytest(self):
+        report = dict(upstream=dict(static="failure"), pytest={})
+        jobs = [dict(status="passed", pytest=dict(tests=1))]
+        md = "\n".join(aggregate.results_overview(report, [], jobs, 1))
+        self.assertIn("| **Static checks** | **FAIL** |", md)
+        self.assertIn("| **pytest** | **PASS** |", md)
 
     def test_pass_summary(self):
         self.write("source")
@@ -502,6 +537,7 @@ class AggregateTests(unittest.TestCase):
         self.assertEqual(report["static"]["missing_logs"], [])
         page = aggregate.render(report, compact=True)
         self.assertIn("gitlint (1)", page)
+        self.assertIn("pylint (1) - `module.py:14` (`C0411`)", page)
         self.assertIn("other failed", page)
         self.assertNotIn("Import order", page)
         self.assertIn("Import order", aggregate.render(report))

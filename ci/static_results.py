@@ -80,6 +80,21 @@ def read_static(root, revision):
     )
 
 
+def tool_examples(findings, counts, compact, cell):
+    """Keep the summary bounded even when one tool reports many failures."""
+    examples = {}
+    for item in findings:
+        examples.setdefault(item["tool"], item)
+    for tool, count in sorted(counts.items()):
+        label = f"- {cell(tool)} ({count})"
+        if compact:
+            first = examples[tool]
+            label += f" - `{cell(first['path'])}`"
+            if first["code"]:
+                label += f" (`{cell(first['code'])}`)"
+        yield label
+
+
 def render_static(data, compact, cell):
     if not data:
         return []
@@ -87,7 +102,7 @@ def render_static(data, compact, cell):
     lines = [
         "<details><summary>Static findings</summary>",
         "",
-        f"Generation and file checks: **{cell(data['generation'])}** / "
+        f"Generation and file checks: **{cell(data['generation'])}** - "
         f"Static script: **{cell(data['script'])}**",
         "",
     ]
@@ -95,10 +110,11 @@ def render_static(data, compact, cell):
         lines.append(f"- Unavailable: `{cell(name)}`. See the Static checks job.")
     for item in data["generated"]:
         lines.append(f"- `{cell(item['path'])}` - {cell(item['issue'])}")
-    for tool, count in sorted(counts.items()):
-        lines.append(f"- {cell(tool)} ({count})")
+    lines.extend(tool_examples(data["findings"], counts, compact, cell))
     for tool in sorted(set(data["failed_commands"]) - counts.keys()):
         lines.append(f"- {cell(tool)} failed. See static.log for details.")
+    if compact and counts:
+        lines.extend(["", "One example per tool. See `technical.md` for all findings."])
     if not compact and data["findings"]:
         lines.extend(["", "| Tool | Location | Code | Finding |", "|---|---|---|---|"])
         for item in data["findings"]:
