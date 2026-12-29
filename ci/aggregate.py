@@ -190,7 +190,7 @@ def compare(pair):
         right = Counter(b["cases"]) - Counter(a["cases"])
         yield (
             f"JUnit IDs differ ({left.total()} source-only, {right.total()} wheel-only). "
-            f"Examples: {next(iter(left), 'none')} / {next(iter(right), 'none')}"
+            f"Examples: {next(iter(left), 'none')} - {next(iter(right), 'none')}"
         )
 
 
@@ -269,13 +269,13 @@ def record_jobs(path, data, expected, rows, files, digest, errors):
     for job in data["jobs"]:
         key, mode = identity(job["target"]), job["mode"]
         if mode not in MODES or (key, mode) not in expected:
-            raise ValueError(f"Unexpected target {key} / {mode}")
+            raise ValueError(f"Unexpected target {key} - {mode}")
         pair = rows.setdefault(key, {})
         if mode in pair:
-            raise ValueError(f"Duplicate {key} / {mode}. Select one run.")
+            raise ValueError(f"Duplicate {key} - {mode}. Select one run.")
         entry, observed = details(path.parent / job["label"], job)
         verify_pass(
-            entry, observed, job["target"]["profile"], f"{key} / {mode}", errors
+            entry, observed, job["target"]["profile"], f"{key} - {mode}", errors
         )
         entry["policy"] = job["target"].get("policy", "")
         pair[mode] = entry
@@ -423,7 +423,7 @@ def target_title(key):
     if not match:
         return cell(key)
     system, version, profile = match.groups()
-    return f"{cell(OS_NAMES.get(system, system))} Python {version} / {cell(profile.capitalize())}"
+    return f"{cell(OS_NAMES.get(system, system))} Python {version} - {cell(profile.capitalize())}"
 
 
 def group_targets(report):
@@ -453,14 +453,14 @@ def group_targets(report):
                     )
                 )
             )
-            versions.setdefault(" / ".join(pins) or "Unavailable", []).append(mode)
-        deps = " / ".join(
+            versions.setdefault(", ".join(pins) or "Unavailable", []).append(mode)
+        deps = " - ".join(
             (f"{modes[0]}: " if len(versions) > 1 else "") + pins
             for pins, modes in versions.items()
         )
         policy = next((j["policy"] for j in pair.values() if j.get("policy")), "")
         if policy:
-            deps = policy + " / " + deps
+            deps = policy + " - " + deps
         groups.setdefault((version, profile, deps), []).append((label, pair))
     return groups
 
@@ -525,7 +525,7 @@ def version_tables(report):
             previous = version
         lines.extend(
             [
-                f"**{cell(profile.capitalize())}** / {cell(deps)}",
+                f"**{cell(profile.capitalize())}** - {cell(deps)}",
                 "",
                 "| OS | Source | Wheel | Both failed | Source only | Wheel only |",
                 "|---|---|---|---:|---:|---:|",
@@ -600,7 +600,7 @@ def group_failures(report):
             if job.get("reproduce"):
                 replay.extend(
                     [
-                        f"**{cell(key)} / {mode}**",
+                        f"**{cell(key)} - {mode}**",
                         "",
                         "    " + " ".join(str(job["reproduce"]).splitlines()),
                         "",
@@ -617,7 +617,7 @@ def append_failure_details(lines, groups):
     for (key, status, stage, diagnostic, versions, failed), modes in groups.items():
         lines.extend(
             [
-                f"### {target_title(key)} / {cell(stage)} - {cell(status)} ({' + '.join(modes)})",
+                f"### {target_title(key)} - {cell(stage)} - {cell(status)} ({' + '.join(modes)})",
                 "",
             ]
         )
@@ -631,7 +631,7 @@ def append_failure_details(lines, groups):
             lines.append("")
         lines.extend([f"Target `{cell(key)}`", ""])
         if versions:
-            lines.extend([" / ".join(cell(v) for v in versions), ""])
+            lines.extend([", ".join(cell(v) for v in versions), ""])
         if status == "failed":
             lines.extend(
                 [
@@ -681,7 +681,7 @@ def investigation(lines, records, report):
     """Keep tests, individual traces and the recorded command together."""
     for (key, mode), items in records.items():
         job = report["targets"][key][mode]
-        title = f"{target_title(key)} / {cell(mode)} / NumPy {cell(job.get('numpy') or '-')}"
+        title = f"{target_title(key)} - {cell(mode)} - NumPy {cell(job.get('numpy') or '-')}"
         lines.extend(
             [
                 f"<details><summary>{title} ({len(items)})</summary>",
@@ -848,12 +848,12 @@ def planned_scope(report):
     lines = ["### What was planned", ""]
     for system, versions in sorted(platforms.items()):
         names = ", ".join("%d.%d" % v for v in sorted(versions))
-        lines.append(f"- {cell(OS_NAMES.get(system, system))} / Python {names}")
+        lines.append(f"- {cell(OS_NAMES.get(system, system))} - Python {names}")
     installs = []
     for mode, label in (("source", "editable source"), ("wheel", "wheel")):
         if modes[mode]:
             installs.append(f"{modes[mode]} {label}")
-    lines.append(f"- {len(report['targets'])} configurations / " + ", ".join(installs))
+    lines.append(f"- {len(report['targets'])} configurations - " + ", ".join(installs))
     labels = {
         "runtime": "NumPy only",
         "basic": "Basic tests with limited optional dependencies",
@@ -861,7 +861,7 @@ def planned_scope(report):
     }
     for profile, count in sorted(profiles.items()):
         noun = "installation" if count == 1 else "installations"
-        lines.append(f"- {cell(labels.get(profile, profile))} / {count} {noun}")
+        lines.append(f"- {cell(labels.get(profile, profile))} - {count} {noun}")
     lines += [
         "",
         "Each installation starts with a NumPy-only simulation. Basic and Full "
@@ -911,9 +911,22 @@ def coverage_summary(report, selection):
             "",
         ]
     )
+    if selection == "health":
+        lines.extend(
+            [
+                "All profiles start with a simulation using only Nengo and NumPy.",
+                "",
+                "- **Runtime** stops after the installation checks and simulation.",
+                "- **Basic** runs pytest with its plugins and Matplotlib, without "
+                "installing Jupyter, SciPy or scikit-learn.",
+                "- **Full** adds the test and optional dependencies, including "
+                "Jupyter, SciPy and scikit-learn, before running pytest.",
+                "",
+            ]
+        )
     if selection == "dependencies":
         lines.extend(
-            f"- `{policy}` / {description}"
+            f"- `{policy}` - {description}"
             for policy, description in POLICIES.items()
             if policy in rows
         )
@@ -954,8 +967,8 @@ def suite_counts(jobs):
     return len(results), failed
 
 
-def component_summary(report, jobs, planned):
-    """One shared accounting of planned jobs, received reports and failures."""
+def upstream_checks(report):
+    """Keep the workflow check names and status labels consistent."""
     checks = []
     for key, title in (
         ("plan", "Planning"),
@@ -967,6 +980,12 @@ def component_summary(report, jobs, planned):
             outcome = report["upstream"][key]
             label = {"success": "PASS", "failure": "FAIL"}.get(outcome, outcome.upper())
             checks.append((title, label))
+    return checks
+
+
+def component_summary(report, jobs, planned):
+    """Raw counts for the expanded test plan."""
+    checks = upstream_checks(report)
     if report["expected"]:
         checks.append(
             (
@@ -1003,7 +1022,7 @@ def affected_environments(records):
     lines = []
     for (platform, mode), versions in sorted(platforms.items()):
         names = ", ".join("%d.%d" % v for v in sorted(versions))
-        lines.append(f"- {cell(platform)} {cell(mode)} / Python {names}")
+        lines.append(f"- {cell(platform)} {cell(mode)} - Python {names}")
     return ["**Affected environments**", "", *lines, ""] if lines else []
 
 
@@ -1019,7 +1038,7 @@ def failure_examples(report, groups):
                 f"<details><summary>Debug example - {cell(location)}</summary>",
                 "",
                 *affected_environments(records),
-                f"**Example** {target_title(key)} / {cell(mode)} / "
+                f"**Example** {target_title(key)} - {cell(mode)} - "
                 f"NumPy {cell(job.get('numpy') or '-')}",
                 "",
                 f"**Test** `{cell(item['test'])}`",
@@ -1131,25 +1150,102 @@ def dependency_distribution(report, groups):
     ]
 
 
-def results_overview(report, checks, groups, jobs, planned):
-    """Keep installation outcomes separate from individual JUnit records."""
-    lines = ["### Results at a glance", ""]
-    for title, outcome in checks:
-        if title in ("Planning", "CI checks") and outcome == "PASS":
-            continue
-        if title not in ("pytest reports received", "Suites with failures or errors"):
-            lines.append(f"- **{cell(title)}** - {cell(outcome)}")
+def static_note(data):
+    """Summarize recorded findings without guessing why a check failed."""
+    if not data:
+        return "See the static job log."
+    counts = Counter(item["tool"] for item in data["findings"])
+    notes = []
+    if data["generated"]:
+        notes.append(f"Generated files ({len(data['generated'])})")
+    notes.extend(f"{cell(k)} ({v})" for k, v in sorted(counts.items()))
+    return ", ".join(notes) or "See static findings below."
+
+
+def pytest_overview(jobs, planned):
+    """A missing report is different from a reported test failure."""
     received, failed = suite_counts(jobs)
-    if received or planned:
-        count = str(received) if planned is None else f"{received} of {planned}"
-        text = f"- **pytest** - {count} suites returned results."
-        if received:
-            text += f" **{failed}** reported failures or errors."
-        lines.append(text)
+    stages = {job.get("stage") for job in jobs}
+    if failed or stages.intersection({"pytest", "pytest without test results"}):
+        status = "FAIL"
+    elif "pytest evidence" in stages or planned != received:
+        status = "INCOMPLETE"
+    else:
+        status = "PASS"
+    if planned is None:
+        count = f"{received} suites returned results. Planned count unknown."
+    else:
+        count = f"{received} of {planned} suites returned results."
+    if received:
+        count += f" **{failed}** reported failures or errors."
+    if "pytest without test results" in stages:
+        count += " pytest failed before producing results."
+    if "pytest evidence" in stages:
+        count += " Missing or inconsistent test evidence."
+    return status, count
+
+
+def overview_rows(report, jobs, planned):
+    """Distinguish completed checks from unavailable evidence."""
+    rows = []
+    for title, status in upstream_checks(report):
+        if title in ("Planning", "CI checks") and status == "PASS":
+            continue
+        note = ""
+        if title == "Static checks" and status == "FAIL":
+            note = static_note(report.get("static"))
+        rows.append((title, status, note))
+    expected = report.get("expected", 0)
+    if expected:
+        passed = report["simulations"]
+        status = "PASS" if passed == expected else "INCOMPLETE"
+        if any(j.get("simulation") == "failed" for j in jobs):
+            status = "FAIL"
+        rows.append(("NumPy-only smoke test", status, f"{passed} / {expected} passed"))
+    if planned or any(
+        j.get("pytest") or j.get("stage") in ("pytest", "pytest without test results")
+        for j in jobs
+    ):
+        rows.append(("pytest", *pytest_overview(jobs, planned)))
+
+    return rows
+
+
+def blocker_rows(report, jobs):
+    """Include setup failures without counting them as failed tests."""
+    rows = []
+    stages = Counter(
+        j["stage"]
+        for j in jobs
+        if j.get("status") == "failed"
+        and j.get("stage")
+        not in (None, "simulation", "pytest", "pytest without test results")
+    )
+    for stage, count in stages.most_common():
+        noun = "installation" if count == 1 else "installations"
+        rows.append((stage, "FAIL", f"{count} affected {noun}"))
     for name in ("setup", "download"):
         state = report["upstream"].get(name)
         if state and state != "success":
-            lines.append(f"- {name.capitalize()} / **{cell(state.upper())}**")
+            rows.append(
+                (name.capitalize(), "FAIL" if state == "failure" else state.upper(), "")
+            )
+    return rows
+
+
+def results_overview(report, groups, jobs, planned):
+    """Show the same sections in all workflows, including incomplete evidence."""
+    lines = [
+        "### Results at a glance",
+        "",
+        "| Section | Result | Notes |",
+        "|---|---|---|",
+    ]
+    rows = overview_rows(report, jobs, planned) + blocker_rows(report, jobs)
+    if not rows:
+        rows.append(("CI", "INCOMPLETE", "No check results available."))
+    for title, status, note in rows:
+        lines.append(f"| **{cell(title)}** | **{cell(status)}** | {note} |")
     totals = Counter(report["pytest"])
     if totals["tests"]:
         passed = totals["tests"] - sum(
@@ -1208,13 +1304,13 @@ def executive_summary(report):
     revision = cell(report["revision"] or "unknown")[:12]
     identity_line = f"Commit `{revision}`"
     if report.get("ref"):
-        identity_line += f" / Ref `{cell(report['ref'])}`"
+        identity_line += f" - Ref `{cell(report['ref'])}`"
     lines = [
         f"## {title} - {cell(report['status'].upper())}",
         "",
         identity_line,
         "",
-        *results_overview(report, checks, groups, jobs, planned),
+        *results_overview(report, groups, jobs, planned),
     ]
     append_issues(report, lines)
     lines.extend(startup_diagnostics(jobs))
@@ -1222,15 +1318,6 @@ def executive_summary(report):
     lines.extend(frequent_failures(report, groups))
     static = report.get("static")
     if static:
-        counts = Counter(item["tool"] for item in static["findings"])
-        if static["generated"] or counts:
-            lines.extend(["### Static findings", ""])
-            if static["generated"]:
-                lines.append(
-                    f"- Generated files with issues / {len(static['generated'])}"
-                )
-            lines.extend(f"- {cell(k)} / {v}" for k, v in sorted(counts.items()))
-            lines.append("")
         lines.extend(render_static(static, True, cell))
     lines.extend(["### Run details", ""])
     if checks:
@@ -1368,7 +1455,7 @@ def summary_commands(report):
             if job.get("reproduce"):
                 commands.extend(
                     [
-                        f"**{cell(key)} / {cell(mode)}**",
+                        f"**{cell(key)} - {cell(mode)}**",
                         "",
                         "    " + " ".join(job["reproduce"].splitlines()),
                         "",
@@ -1411,7 +1498,7 @@ def render(report, *, compact=False):
             lines.extend(
                 [
                     "",
-                    "| Target / install | Runtime install | Test dependencies | pytest |",
+                    "| Target - install | Runtime install | Test dependencies | pytest |",
                     "|---|---:|---:|---:|",
                     *timings,
                 ]
@@ -1481,7 +1568,7 @@ def installation_details(report, lines):
                 )
             status = job["status"]
             if job.get("stage"):
-                status += " / " + job["stage"]
+                status += " - " + job["stage"]
             seconds = job.get("seconds")
             stages = job.get("stages", {})
             sim = job.get("simulation", "-")
@@ -1496,7 +1583,7 @@ def installation_details(report, lines):
                 f"{seconds:.1f}s" if seconds is not None else "-",
             ]
             lines.append("| " + " | ".join(map(cell, values)) + " |")
-            label = cell(f"{key} / {mode}")
+            label = cell(f"{key} - {mode}")
             if stages:
                 timings.append(
                     "| "
