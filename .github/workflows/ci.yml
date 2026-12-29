@@ -21,7 +21,8 @@ jobs:
     steps:
       - uses: nengo/nengo-bones/actions/setup@57b79922af1568fcea4994cff9a53282c8d42821
         with:
-          python-version: "3.8"
+          # Match the modern lint environment while keeping the original test matrix.
+          python-version: "3.12"
       - uses: nengo/nengo-bones/actions/generate-and-check@57b79922af1568fcea4994cff9a53282c8d42821
       - uses: nengo/nengo-bones/actions/run-script@57b79922af1568fcea4994cff9a53282c8d42821
         with:
