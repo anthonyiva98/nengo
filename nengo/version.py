@@ -22,4 +22,4 @@ version = ".".join(str(v) for v in version_info)
 if dev is not None:
     version += ".dev%d" % dev  # pragma: no cover
 
-copyright = "Copyright (c) 2013-2025 Nengo Developers"
+copyright = "Copyright (c) 2013-2026 Nengo Developers"
