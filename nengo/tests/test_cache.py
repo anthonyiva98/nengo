@@ -48,11 +48,27 @@ class Mock:
     def __getattr__(cls, name):
         if name in ("__file__", "__path__"):
             return "/dev/null"
+        # Let Python handle missing special methods. Otherwise pickle finds
+        # fake __getstate__ (before Python 3.11) or __setstate__ hooks.
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
         if name[0] == name[0].upper():
             mockType = type(name, (), {})
             mockType.__module__ = __name__
             return mockType
         return Mock()
+
+
+def test_mock_pickle_round_trip():
+    mock = Mock()
+    # Nonempty state makes pickle restore attributes during deserialization.
+    mock.value = 123
+
+    data = pickle.dumps(mock, protocol=pickle.HIGHEST_PROTOCOL)
+    restored = pickle.loads(data)
+
+    assert isinstance(restored, Mock)
+    assert vars(restored) == vars(mock)
 
 
 def isstrictsubclass(x, cls):
