@@ -109,9 +109,7 @@ def hide_input():
             }
         }());
         </script>
-    """ % {
-        "uuid": uuid
-    }
+    """ % {"uuid": uuid}
 
     return HTML(script)
 

@@ -27,7 +27,7 @@ except ImportError as e:
 
 maxseed = np.iinfo(np.uint32).max
 maxint = np.iinfo(np.int32).max
-if int(np.version.version.split('.')[0]) >= 2:
+if int(np.version.version.split(".")[0]) >= 2:
     clip = np.clip
 else:
     # numpy 1.17 introduced a slowdown to clip, so

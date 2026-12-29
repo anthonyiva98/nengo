@@ -471,7 +471,9 @@ def test_neurons_equality():
     with nengo.Network():
         neuron_type = nengo.LIF()
         ens0 = nengo.Ensemble(10, 1, neuron_type=neuron_type)
-        assert ens0.neurons == ens0.neurons
+        # Each access creates a new wrapper for the same ensemble.
+        neurons = ens0.neurons
+        assert neurons == ens0.neurons
         assert ens0.neurons != neuron_type
 
         ens1 = nengo.Ensemble(10, 1, neuron_type=neuron_type)

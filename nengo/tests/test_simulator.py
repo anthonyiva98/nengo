@@ -1,8 +1,8 @@
+import importlib
 import logging
 import pickle
 
 import numpy as np
-import importlib
 import pytest
 
 import nengo
