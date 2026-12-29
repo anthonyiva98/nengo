@@ -14,8 +14,9 @@ For example:
        nengo.Connection(ens_a, ens_b, solver=LstsqL2(solver=SVD()))
 """
 
-import numpy as np
 import warnings
+
+import numpy as np
 
 import nengo.utils.numpy as npext
 from nengo.exceptions import ValidationError
@@ -367,10 +368,16 @@ class RandomizedSVD(LeastSquaresSolver):
 
     def __init__(self, n_components=60, n_oversamples=10, n_iter=0):
         try:
+            # Keep scikit-learn optional and import it only for this solver.
+            # pylint: disable-next=import-outside-toplevel
             from sklearn.utils.extmath import randomized_svd
+
             self.r_svd = randomized_svd
         except ImportError:
-            warnings.warn("Randomized SVD depends on a valid installation of scikit-learn, defaulting to SVD")
+            warnings.warn(
+                "Randomized SVD depends on a valid installation of "
+                "scikit-learn, defaulting to SVD"
+            )
             self.r_svd = None
         super().__init__()
         self.n_components = n_components
