@@ -1,0 +1,53 @@
+name: PR Validation
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: Setup
+    uses: ./.github/workflows/ci-setup.yml
+    with:
+      selection: &selection pr
+
+  # Run in parallel with Setup. Only Report waits for this job.
+  static:
+    name: Static checks
+    if: github.repository == 'anthonyiva98/nengo'
+    uses: ./.github/workflows/ci-static.yml
+
+  source:
+    name: Source
+    needs: setup
+    # A packaging failure must not block editable source checks.
+    if: ${{ !cancelled() && needs.setup.outputs.plan == 'success' }}
+    uses: ./.github/workflows/ci-install.yml
+    with:
+      mode: source
+      selection: *selection
+      targets: ${{ needs.setup.outputs.matrix }}
+
+  wheel:
+    name: Wheel
+    needs: setup
+    if: ${{ !cancelled() && needs.setup.outputs.plan == 'success' && needs.setup.outputs.build == 'success' }}
+    uses: ./.github/workflows/ci-install.yml
+    with:
+      mode: wheel
+      selection: *selection
+      targets: ${{ needs.setup.outputs.matrix }}
+      distribution: ${{ needs.setup.outputs.distribution }}
+      sha256: ${{ needs.setup.outputs.sha256 }}
+
+  report:
+    name: Report
+    needs: [setup, static, source, wheel]
+    if: ${{ !cancelled() && needs.setup.result != 'skipped' }}
+    uses: ./.github/workflows/ci-report.yml
+    with:
+      selection: *selection
+      results: ${{ toJSON(needs) }}

@@ -1,0 +1,48 @@
+name: Dependency Compatibility
+on:
+  workflow_dispatch:
+  schedule:
+    # Monthly on the first day at 15:17 UTC.
+    - cron: '17 15 1 * *'
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: Setup
+    uses: ./.github/workflows/ci-setup.yml
+    with:
+      selection: &selection dependencies
+
+  source:
+    name: Source
+    needs: setup
+    # A packaging failure must not block editable source checks.
+    if: ${{ !cancelled() && needs.setup.outputs.plan == 'success' }}
+    uses: ./.github/workflows/ci-install.yml
+    with:
+      mode: source
+      selection: *selection
+      targets: ${{ needs.setup.outputs.matrix }}
+
+  wheel:
+    name: Wheel
+    needs: setup
+    if: ${{ !cancelled() && needs.setup.outputs.plan == 'success' && needs.setup.outputs.build == 'success' }}
+    uses: ./.github/workflows/ci-install.yml
+    with:
+      mode: wheel
+      selection: *selection
+      targets: ${{ needs.setup.outputs.matrix }}
+      distribution: ${{ needs.setup.outputs.distribution }}
+      sha256: ${{ needs.setup.outputs.sha256 }}
+
+  report:
+    name: Report
+    needs: [setup, source, wheel]
+    if: ${{ !cancelled() && needs.setup.result != 'skipped' }}
+    uses: ./.github/workflows/ci-report.yml
+    with:
+      selection: *selection
+      results: ${{ toJSON(needs) }}

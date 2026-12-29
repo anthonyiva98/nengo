@@ -1,0 +1,113 @@
+name: Internal - Setup
+on:
+  workflow_call:
+    inputs:
+      selection:
+        description: Named workflow selection from ci/matrix.py
+        required: true
+        type: string
+
+    outputs:
+      matrix:
+        value: ${{ jobs.plan.outputs.matrix }}
+      distribution:
+        value: ${{ jobs.build.outputs.distribution }}
+      sha256:
+        value: ${{ jobs.build.outputs.sha256 }}
+      plan:
+        value: ${{ jobs.plan.outputs.outcome }}
+      build:
+        value: ${{ jobs.build.outputs.outcome }}
+      infrastructure:
+        value: ${{ jobs.infrastructure.outputs.outcome }}
+
+permissions:
+  contents: read
+
+env:
+  CI_SELECTION: ${{ inputs.selection }}
+
+# Anchors reuse definitions. Each job still runs its steps on a fresh runner.
+jobs:
+  plan:
+    name: Select targets
+    if: github.repository == 'anthonyiva98/nengo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Publish the JSON written by the step with id plan when this job finishes.
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      outcome: ${{ job.status }}
+    steps:
+      - &checkout
+        name: Check out the triggering commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Bootstrap Python runs the CI scripts before they can read matrix.toml.
+      - &launcher
+        name: Set up Python for CI scripts
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Export validation targets as JSON
+        id: plan
+        run: |
+          # Export only scheduled targets so the summary expects reports from this run.
+          rows=$(python ci/matrix.py --selection "$CI_SELECTION" --format json)
+          echo "matrix=$rows" >> "$GITHUB_OUTPUT"
+
+  infrastructure:
+    name: Check CI scripts and docs
+    if: github.repository == 'anthonyiva98/nengo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      outcome: ${{ job.status }}
+    steps:
+      - *checkout
+      - *launcher
+      - name: Test target selection and orchestration
+        run: python -m unittest discover -s ci -p test_matrix.py
+      - name: Test progress and failure reports
+        run: python -m unittest discover -s ci -p test_reporting.py
+      - name: Test report aggregation
+        run: python -m unittest discover -s ci -p test_aggregate.py
+      - name: Check README tables against the matrix
+        run: python ci/matrix.py --check-docs
+
+  build:
+    name: Build distributions
+    if: github.repository == 'anthonyiva98/nengo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Pass the digest separately from the artifact, so wheel can verify the file.
+    outputs:
+      distribution: &distribution_name ${{ steps.artifact.outputs.prefix }}-distributions-${{ github.run_attempt }}
+      sha256: ${{ steps.hash.outputs.sha256 }}
+      outcome: ${{ job.status }}
+    steps:
+      - *checkout
+      - *launcher
+      - name: Install the build frontend
+        run: python -m pip install build
+      - name: Build the sdist and then the wheel from that sdist
+        run: python -m build
+      - name: Verify that neither distribution includes ci/
+        run: python ci/check_dist.py dist
+      - name: Compute SHA-256 of the wheel before upload
+        id: hash
+        run: |
+          wheels=(dist/*.whl)
+          digest=$(sha256sum "${wheels[0]}" | cut -d' ' -f1)
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - name: Name artifacts for this attempt
+        id: artifact
+        run: python ci/reporting.py >> "$GITHUB_OUTPUT"
+      - name: Upload both distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: *distribution_name
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

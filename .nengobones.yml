@@ -16,6 +16,8 @@ contributing_rst: {}
 contributors_rst: {}
 
 manifest_in:
+  prune:
+    - ci
   graft:
     - nengo-data
   recursive-include:
@@ -23,6 +25,14 @@ manifest_in:
     - nengo *.rst
     - nengo *.txt
     - nengo *.npz
+
+# The Basic CI group shares these requirements with the published extras.
+ci_basic:
+  - &pytest pytest>=3.9.1
+  - &allclose pytest-allclose
+  - &rng pytest-rng
+  - &plt pytest-plt
+  - &mpl matplotlib>=1.4
 
 setup_py:
   package_data:
@@ -40,8 +50,8 @@ setup_py:
     - numpy>=1.19
   docs_req:
     - sphinx>=1.8
-    - jupyter
-    - matplotlib>=1.4
+    - &jupyter jupyter
+    - *mpl
     - nbsphinx
     - numpydoc>=0.6
     - nengo_sphinx_theme>=1.2.0
@@ -49,12 +59,12 @@ setup_py:
     - scipy>=0.13
     - scikit-learn
   tests_req:
-    - jupyter
-    - matplotlib>=1.4
-    - pytest>=3.9.1
-    - pytest-allclose
-    - pytest-plt
-    - pytest-rng
+    - *jupyter
+    - *mpl
+    - *pytest
+    - *allclose
+    - *plt
+    - *rng
   classifiers:
     - "Development Status :: 5 - Production/Stable"
     - "Framework :: Nengo"
@@ -198,6 +208,11 @@ docs_conf_py:
 
 ci_scripts:
   - template: static
+    # The shared script checks the package. Include the CI Python files too.
+    post_commands:
+      - black --check ci
+      - isort --check ci
+      - flake8 ci
   - template: test
     pip_install:
       - $NUMPY
@@ -230,4 +245,3 @@ version_py:
   minor: 1
   patch: 1
   release: false
-
