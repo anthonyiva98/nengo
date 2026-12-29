@@ -45,6 +45,7 @@ jobs:
       mode: wheel
       selection: *selection
       targets: ${{ needs.setup.outputs.matrix }}
+      distribution: ${{ needs.setup.outputs.distribution }}
       sha256: ${{ needs.setup.outputs.sha256 }}
 
   report:

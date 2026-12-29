@@ -1319,6 +1319,18 @@ def workflow_focus(report, selection):
     return lines
 
 
+def report_identity(report):
+    """Keep local reports independent of the environment rendering them."""
+    revision = cell(report["revision"] or "unknown")[:12]
+    line = f"Commit `{revision}`"
+    if report.get("ref"):
+        line += f" - Ref `{cell(report['ref'])}`"
+    if report.get("run_url"):
+        label = f"Run #{report['run_number']} - attempt {report['run_attempt']}"
+        line += f" - [{label}]({report['run_url']})"
+    return line
+
+
 def executive_summary(report):
     """All workflows share the same navigation and evidence, with one focus area."""
     selection = report.get("selection")
@@ -1327,14 +1339,10 @@ def executive_summary(report):
     scope, planned = planned_scope(report)
     groups = failure_groups(report)
     checks = component_summary(report, jobs, planned)
-    revision = cell(report["revision"] or "unknown")[:12]
-    identity_line = f"Commit `{revision}`"
-    if report.get("ref"):
-        identity_line += f" - Ref `{cell(report['ref'])}`"
     lines = [
         f"## {title} - {cell(report['status'].upper())}",
         "",
-        identity_line,
+        report_identity(report),
         "",
         *results_overview(report, groups, jobs, planned),
         *overview(report),
@@ -1495,7 +1503,7 @@ def render(report, *, compact=False):
     lines = [
         f"## Nengo CI - {cell(report['status'].upper())}",
         "",
-        f"Commit `{cell(report['revision'] or 'unknown')[:12]}`",
+        report_identity(report),
         "",
         f"**{report['passed']} / {report['expected']} installations passed** | "
         f"{totals.get('failures', 0)} pytest failures | {totals.get('errors', 0)} errors | "
@@ -1670,6 +1678,12 @@ def main():
     if args.github:
         report["selection"] = os.environ.get("CI_SELECTION")
         report["ref"] = os.environ.get("GITHUB_REF_NAME")
+        report["run_number"] = int(os.environ["GITHUB_RUN_NUMBER"])
+        report["run_attempt"] = int(os.environ["GITHUB_RUN_ATTEMPT"])
+        report["run_url"] = (
+            f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+            f"/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+        )
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "combined.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"

@@ -10,7 +10,17 @@ from contextlib import redirect_stdout
 from datetime import datetime
 from pathlib import Path
 
-from reporting import Report
+from reporting import Report, artifact_prefix
+
+
+class ArtifactTests(unittest.TestCase):
+    def test_artifact_prefix(self):
+        env = dict(GITHUB_REPOSITORY="owner/example", GITHUB_RUN_NUMBER="42")
+        for selection in ("pr", "health", "dependencies", "release"):
+            env["CI_SELECTION"] = selection
+            self.assertEqual(artifact_prefix(env), f"example-{selection}-0042")
+        env["GITHUB_RUN_NUMBER"] = "10001"
+        self.assertEqual(artifact_prefix(env), "example-release-10001")
 
 
 class ReportTests(unittest.TestCase):

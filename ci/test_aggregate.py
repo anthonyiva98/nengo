@@ -658,6 +658,11 @@ class AggregateTests(unittest.TestCase):
             CI_NEEDS=json.dumps(needs),
             CI_SELECTION="pr",
             GITHUB_SHA="abcdef",
+            GITHUB_SERVER_URL="https://github.com",
+            GITHUB_REPOSITORY="owner/example",
+            GITHUB_RUN_ID="98765",
+            GITHUB_RUN_NUMBER="42",
+            GITHUB_RUN_ATTEMPT="2",
             GITHUB_STEP_SUMMARY=str(page),
         ), patch.object(
             sys,
@@ -676,6 +681,11 @@ class AggregateTests(unittest.TestCase):
         text = page.read_text(encoding="utf-8")
         self.assertEqual(text, (out / "summary.md").read_text(encoding="utf-8"))
         download = (out / "technical.md").read_text(encoding="utf-8")
+        url = "https://github.com/owner/example/actions/runs/98765"
+        for markdown in (text, download):
+            self.assertIn(f"[Run #42 - attempt 2]({url})", markdown)
+        metadata = json.loads((out / "combined.json").read_text())
+        self.assertEqual(metadata["run_url"], url)
         self.assertIn("### Other targets", download)
         self.assertIn("Runtime results and stage times", download)
         self.assertNotIn("<summary>Other targets - environment", text)

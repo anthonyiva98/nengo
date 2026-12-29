@@ -207,7 +207,7 @@ independently. Both test groups wait for Setup to finish. Source requires a succ
 Local and hosted builds use `ci/check_dist.py` to check that the source archive
 and wheel both exclude the repository's `ci/` directory. Wheel jobs also
 verify the downloaded wheel against the build's SHA-256. Download the consolidated evidence
-from the run page within seven days. If setup failed before a report was
+from the run page within 30 days (or sooner if repository limits apply). If setup failed before a report was
 created, inspect the failed step log. No publishing or deployment is involved.
 Before upstreaming, review the repository guards in all workflows together.
 The archived CI used `release-candidate-*` branches for full testing. Confirm
@@ -275,7 +275,7 @@ the job exposes selected step outputs to jobs that list it in `needs`.
 | Target ID | The current row's `job` field from `matrix.py` | `matrix.job` becomes `JOB_ID` for `ci/run.py --job` |
 | Target interpreter | `matrix.python` selects the version for the setup step | `steps.target.outputs.python-path` becomes `TARGET` for `--target-python` |
 | Wheel digest | `steps.hash.outputs.sha256` | Wheel passes `needs.setup.outputs.sha256` to `--sha256` |
-| Distribution files | Build uploads the `distributions` artifact | Wheel downloads the files into `dist/` |
+| Distribution files | Build passes the exact artifact name | Wheel downloads the files into `dist/` |
 
 Source and Wheel call ci-install.yml separately. The installation mode
 and matrix job ID identify each report. Only Wheel needs the build output.
@@ -363,11 +363,18 @@ all failure groups and stage times.
 Expand the reproduction section for commands. Use the original job logs for
 setup failures. A complete hosted run normally leaves three downloads.
 
+Names follow `<repo>-<selection>-<run_number>-<kind>-<attempt>`.
+For example, `nengo-health-0042-report-1.zip` is the first attempt of
+Repository Health run 42. Run numbers are padded to at least four digits.
+Both Markdown reports link to the GitHub run. The URL, run number and attempt
+are also stored in `combined.json`. A wheel retry uses the original build's
+artifact name and digest, even when the report has a newer attempt number.
+
 - `distributions` holds the wheel and source distribution.
-- `ci-report-<attempt>` holds `summary.md` (the compact view), `technical.md`
+- `report` holds `summary.md` (the compact view), `technical.md`
   (expanded environments and timings), `combined.json` (machine-readable results)
   and `evidence.json` (raw file paths, sizes and SHA-256 values before merging).
-- `ci-evidence-<attempt>` groups raw files by OS, Python version, dependency
+- `evidence` groups raw files by OS, Python version, dependency
   configuration and installation mode. Look under the timestamped folder for
   the installation log, pytest XML and observations when available. When static
   checks run, `static/status.json` records the generation and script outcomes.
@@ -384,7 +391,8 @@ Each installation first uploads a temporary artifact. Report checks that
 the paths will not collide, uploads the report, then merges the current
 attempt's evidence. The merge action deletes its inputs after uploading the
 archive. If reporting or preflight fails, look for the original `reports-*`
-uploads. A cleanup failure may leave both formats. Retention is seven days.
+uploads. A cleanup failure may leave both formats. Final downloads request 30 days of
+retention. Temporary uploads request seven days. Repository limits apply.
 
 In `technical.md`, start with **Test failure groups**. Expand a group and
 then an installation to see affected tests, tracebacks and a command to

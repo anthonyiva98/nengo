@@ -5,6 +5,7 @@ installation checks and tests.
 """
 
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -15,6 +16,13 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
+
+
+def artifact_prefix(env):
+    """Group downloads by workflow and run, without truncating larger numbers."""
+    repo = env["GITHUB_REPOSITORY"].split("/")[-1]
+    number = int(env["GITHUB_RUN_NUMBER"])
+    return f"{repo}-{env['CI_SELECTION']}-{number:04d}"
 
 
 def stamp():
@@ -199,3 +207,8 @@ class Report:
         text = "\n".join(lines) + "\n"
         (self.path / "summary.txt").write_text(text, encoding="utf-8")
         print(text, "Report:", self.path, flush=True)
+
+
+if __name__ == "__main__":
+    # Setup and Report redirect this step output to GITHUB_OUTPUT.
+    print(f"prefix={artifact_prefix(os.environ)}")
