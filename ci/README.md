@@ -181,7 +181,25 @@ The validation jobs are restricted to anthonyiva98/nengo during migration.
 | PR Validation | pr | PR opened, reopened or updated |
 | Repository Health | health | Apply run-health or update/reopen a labelled PR |
 | Release Candidate | release | Push a tag matching `v*rc*` |
-| Dependency Compatibility | dependencies | First day of each month at 15:17 UTC |
+| Dependency Compatibility | dependencies | Same PR events as Health, plus the first day of each month at 15:17 UTC |
+
+### Before merging a pull request
+
+Apply `run-health` when the PR is ready for the wider checks. Repository
+Health tests the Python range with reference versions. Dependency Compatibility
+tests lower NumPy versions and newer packages. They start independently on
+the same PR event and produce separate reports, even if one workflow fails.
+
+Keep the label on the PR to repeat both checks after a push or reopen.
+Adding another label does not repeat the checks. Removing `run-health`
+stops future automatic checks on that PR without cancelling work in progress.
+Starting either workflow manually runs only the one selected.
+
+Before merging, check that both workflows ran and passed for the latest PR
+revision. A skipped job or a successful report upload does not verify the
+tests. The label requests validation and does not enforce a merge rule.
+
+### What each selection covers
 
 PR uses Quick on Linux and Windows. Health adds all Linux reference and
 boundary targets. Dependencies runs numpy-floor and latest on Quick plus

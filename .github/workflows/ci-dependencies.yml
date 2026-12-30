@@ -1,6 +1,9 @@
 name: Dependency Compatibility
 on:
   workflow_dispatch:
+  # Match Repository Health on the same PR revision without waiting for its result.
+  pull_request:
+    types: [labeled, synchronize, reopened]
   schedule:
     # Monthly on the first day at 15:17 UTC.
     - cron: '17 15 1 * *'
@@ -11,6 +14,14 @@ permissions:
 jobs:
   setup:
     name: Setup
+    # Only adding run-health should start work on a labeled event.
+    # On updates and reopens, check whether the PR still has that label.
+    if: >-
+      ${{ github.repository == 'anthonyiva98/nengo'
+          && (github.event_name == 'workflow_dispatch'
+          || github.event_name == 'schedule'
+          || (github.event.action == 'labeled' && github.event.label.name == 'run-health')
+          || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'run-health'))) }}
     uses: ./.github/workflows/ci-setup.yml
     with:
       selection: &selection dependencies
